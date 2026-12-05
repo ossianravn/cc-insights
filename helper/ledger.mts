@@ -8,7 +8,10 @@ import { effortReport } from './effort-report.mts';
 import { allRequests } from './request-filter.mts';
 
 const baseMigration = new URL('../db/migrations/001-ledger.sql', import.meta.url);
-const reasoningMigration = new URL('../db/migrations/002-request-reasoning.sql', import.meta.url);
+const migrations = [
+  { version: 2, file: new URL('../db/migrations/002-request-reasoning.sql', import.meta.url) },
+  { version: 3, file: new URL('../db/migrations/003-transcript-history.sql', import.meta.url) },
+];
 
 export function databasePath(): string {
   const override = process.env.CC_INSIGHTS_DATA_DIR;
@@ -37,9 +40,11 @@ export function transaction<T>(db: DatabaseSync, run: () => T, mode: 'write' | '
   }
 }
 
-function hasReasoningMigration(db: DatabaseSync): boolean {
+function pendingMigrations(db: DatabaseSync) {
   const registry = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'ledger_migrations'").get();
-  return Boolean(registry && db.prepare('SELECT 1 FROM ledger_migrations WHERE version = 2').get());
+  if (!registry) return migrations;
+  const completed = db.prepare('SELECT 1 FROM ledger_migrations WHERE version = ?');
+  return migrations.filter(migration => !completed.get(migration.version));
 }
 
 export function openLedger(path: string): DatabaseSync {
@@ -50,14 +55,14 @@ export function openLedger(path: string): DatabaseSync {
     const baseVersion = () => db.prepare('PRAGMA user_version').get()?.user_version;
     const version = baseVersion();
     if (version !== 0 && version !== 1) throw new Error('Unsupported SQLite schema version.');
-    if (version === 0 || !hasReasoningMigration(db)) {
+    if (version === 0 || pendingMigrations(db).length) {
       transaction(db, () => {
         if (baseVersion() === 0) {
           db.exec(readFileSync(baseMigration, 'utf8'));
           db.exec('PRAGMA user_version = 1');
         }
-        // Keep the base version readable and writable by already-running 0.1.0 helpers.
-        if (!hasReasoningMigration(db)) db.exec(readFileSync(reasoningMigration, 'utf8'));
+        // Keep the base schema compatible with writers from earlier plugin versions.
+        for (const migration of pendingMigrations(db)) db.exec(readFileSync(migration.file, 'utf8'));
       });
     }
     return db;
@@ -133,10 +138,11 @@ export function report(db: DatabaseSync, sessionId: string | null) {
     sessionId,
     ...effortReport(db, { ...allRequests, sessionId }),
     turns: db.prepare(`
-      SELECT reason, COUNT(*) AS count FROM turns ${filter} GROUP BY reason ORDER BY reason
+      SELECT reason, COUNT(*) AS count FROM turns LEFT JOIN session_accounting USING (session_id)
+      ${filter} AND COALESCE(source, 'native') = 'native' GROUP BY reason ORDER BY reason
     `).all(sessionId, sessionId),
     tools: db.prepare(`
-      SELECT name, outcome, COUNT(*) AS count FROM tool_calls ${filter}
+      SELECT name, outcome, COUNT(*) AS count FROM ledger_tool_outcomes ${filter}
       GROUP BY name, outcome ORDER BY name, outcome
     `).all(sessionId, sessionId),
     unfinishedSteps: db.prepare(`

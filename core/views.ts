@@ -1,4 +1,4 @@
-export type Scope = 'main' | 'subagent';
+export type Scope = 'main' | 'subagent' | 'unknown';
 export type Effort = string | number | null;
 export type RequestFilters = { sessionId: string | null; since: number | null; scope: Scope | null };
 export type GroupKey = { model: string; effort: Effort; scope: Scope };
@@ -50,7 +50,7 @@ function list<T>(value: unknown, parse: (value: unknown) => T): T[] {
 }
 
 function scope(value: unknown): Scope {
-  if (value !== 'main' && value !== 'subagent') throw new Error('Unknown workload scope.');
+  if (value !== 'main' && value !== 'subagent' && value !== 'unknown') throw new Error('Unknown workload scope.');
   return value;
 }
 
@@ -120,11 +120,14 @@ export function request(value: unknown) {
   const row = record(value);
   return { ...group(row),
     id: count(row.id),
-    ended_at: count(row.ended_at),
-    started_at: count(row.started_at),
-    step_index: count(row.step_index),
+    ended_at: nullable(row.ended_at, count),
+    started_at: nullable(row.started_at, count),
+    step_index: nullable(row.step_index, count),
     stop_reason: text(row.stop_reason),
     effort_state: text(row.effort_state),
+    identity_source: text(row.identity_source),
+    project_path: nullable(row.project_path, text),
+    client_version: nullable(row.client_version, text),
     input_tokens: nullable(row.input_tokens, count),
     cache_read_tokens: nullable(row.cache_read_tokens, count),
     cache_write_tokens: nullable(row.cache_write_tokens, count),
@@ -151,8 +154,11 @@ export function parseViewReply(value: unknown) {
   if (row.version !== 1) throw new Error('Unsupported Insights view protocol.');
   switch (row.view) {
     case 'now':
+      if (row.accounting !== null && row.accounting !== 'native' && row.accounting !== 'transcript') {
+        throw new Error('Unknown Insights accounting source.');
+      }
       return { view: row.view, summary: totals(row.summary), turn: nullable(row.turn, totals),
-        latest: nullable(row.latest, request), tools: list(row.tools, tool) };
+        latest: nullable(row.latest, request), tools: list(row.tools, tool), accounting: row.accounting };
     case 'groups':
       return { view: row.view, ...parsePage(row), summary: totals(row.summary), groups: list(row.groups, groupStats) };
     case 'requests':

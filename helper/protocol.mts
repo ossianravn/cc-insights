@@ -29,7 +29,7 @@ function nullable<T>(value: unknown, parse: (input: unknown) => T): T | null {
   return value === null ? null : parse(value);
 }
 
-function usage(value: unknown): TokenUsage {
+export function parseTokenUsage(value: unknown): TokenUsage {
   const row = object(value);
   const output = nullable(row.output, integer);
   const reasoning = nullable(row.reasoning, integer);
@@ -75,7 +75,7 @@ function observation(value: unknown): Observation {
         effort: typeof row.effort === 'number' ? integer(row.effort) : nullable(row.effort, text),
         startedAt: integer(row.startedAt),
         stopReason: nullable(row.stopReason, text),
-        usage: nullable(row.usage, usage),
+        usage: nullable(row.usage, parseTokenUsage),
         proposedTools: list(row.proposedTools, text, 256),
       };
     case 'turn':

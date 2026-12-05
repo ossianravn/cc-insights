@@ -1,6 +1,7 @@
 import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { isObject } from './protocol.mts';
+import { reportedUsage, transcriptProposals } from './transcript-schema.mts';
 
 export type TranscriptResponse = {
   messageId: string;
@@ -12,25 +13,19 @@ export type TranscriptResponse = {
   conflicted: boolean;
 };
 
-function isCount(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
-
 function collectUsage(response: TranscriptResponse, message: Record<string, unknown>) {
   const { model, stop_reason: stopReason, usage } = message;
   if (typeof model !== 'string' || typeof stopReason !== 'string' || !isObject(usage)) return;
-  const { input_tokens: input, cache_read_input_tokens: read, cache_creation_input_tokens: write,
-    output_tokens: output, output_tokens_details: details } = usage;
-  if (!isCount(input) || !isCount(read) || !isCount(write) || !isCount(output)) return;
+  const { usage: values, invalidReasoning } = reportedUsage(usage);
+  const { input, cacheRead: read, cacheWrite: write, output, reasoning } = values;
+  if (input === null || read === null || write === null || output === null) return;
   response.finalUsage.add(JSON.stringify([model, stopReason, input, read, write, output]));
 
-  const reasoning = isObject(details) ? details.thinking_tokens : null;
-  if (reasoning === null || reasoning === undefined) return;
-  if (!isCount(reasoning) || reasoning > output || (response.reasoning !== null && response.reasoning !== reasoning)) {
+  if (invalidReasoning || (reasoning !== null && response.reasoning !== null && response.reasoning !== reasoning)) {
     response.conflicted = true;
     return;
   }
-  response.reasoning = reasoning;
+  if (reasoning !== null) response.reasoning = reasoning;
 }
 
 function collectResponse(responses: Map<string, TranscriptResponse>, row: Record<string, unknown>) {
@@ -53,13 +48,9 @@ function collectResponse(responses: Map<string, TranscriptResponse>, row: Record
     }
     response.providerRequestId = row.requestId;
   }
-  if (Array.isArray(content)) {
-    for (const block of content) {
-      if (!isObject(block) || block.type !== 'tool_use') continue;
-      if (typeof block.id === 'string' && block.id.length > 0) response.tools.add(block.id);
-      else response.conflicted = true;
-    }
-  }
+  const { proposals, invalidId } = transcriptProposals(content);
+  for (const proposal of proposals) response.tools.add(proposal.id);
+  response.conflicted ||= invalidId;
   collectUsage(response, row.message);
   responses.set(id, response);
 }

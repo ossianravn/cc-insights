@@ -62,7 +62,8 @@ export function navigate(state: PaneState, action: string): boolean {
     state.period = state.period === 'all' ? 'week' : state.period === 'week' ? 'month' : 'all';
     state.location = { ...location, page: 0 };
   } else if (location.view === 'groups' && action === 'scope') {
-    state.scope = state.scope === null ? 'main' : state.scope === 'main' ? 'subagent' : null;
+    const scopes: (Scope | null)[] = [null, 'main', 'subagent', 'unknown'];
+    state.scope = scopes[(scopes.indexOf(state.scope) + 1) % scopes.length] ?? null;
     state.location = { ...location, page: 0 };
   } else if (location.view === 'groups' && reply?.view === 'groups' && action === 'browse') {
     state.location = { view: 'requests', group: null, page: 0, groupPage: reply.page };

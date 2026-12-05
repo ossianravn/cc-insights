@@ -109,13 +109,13 @@ export const register: Register = on => {
 
   on('turn.step', async function* ($, event, next) {
     const startedAt = Date.now();
+    const turn = activeTurns.get(event.agentId ?? '');
     const proposedTools: string[] = [];
     const result = yield* observeProposals(next(event), proposedTools);
     const endedAt = Date.now();
     const usage = result.usage;
     resultFields = Object.keys(result).sort();
     if (usage) usageFields = Object.keys(usage).sort();
-    const turn = activeTurns.get(event.agentId ?? '');
     await save($, collector, {
       kind: 'step',
       turnId: event.turnId,

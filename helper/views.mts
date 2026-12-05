@@ -6,6 +6,7 @@ import { allRequests, requestFilter, requestModel, requestScope } from './reques
 
 const requestColumns = `
   id, ${requestModel} AS model, effort, effort_state, ${requestScope} AS scope, step_index,
+  identity_source, project_path, client_version,
   started_at, ended_at, stop_reason, input_tokens, cache_read_tokens, cache_write_tokens,
   processed_tokens, output_tokens, reasoning_tokens, reasoning_source, reasoning_issue,
   json_array_length(proposed_tools) AS proposed_count
@@ -24,20 +25,21 @@ function pageOf(total: number, requestedPage: number, size: number) {
 }
 
 function now(db: DatabaseSync, query: Extract<ViewQuery, { view: 'now' }>) {
+  const accounting = db.prepare('SELECT source FROM session_accounting WHERE session_id = ?').get(query.sessionId)?.source ?? null;
   const latest = db.prepare(`
-    SELECT ${requestColumns}, turn_id FROM requests
-    WHERE session_id = ? AND agent_id IS NULL ${latestFirst} LIMIT 1
+    SELECT ${requestColumns}, turn_id FROM ledger_requests
+    WHERE session_id = ? AND scope = 'main' ${latestFirst} LIMIT 1
   `).get(query.sessionId) ?? null;
   const turnId = query.turnId ?? latest?.turn_id ?? null;
-  const summary = db.prepare(`SELECT ${counts} FROM requests WHERE session_id = ?`).get(query.sessionId);
-  const turn = turnId === null ? null : db.prepare(`
-    SELECT ${counts} FROM requests WHERE session_id = ? AND turn_id = ? AND agent_id IS NULL
+  const summary = db.prepare(`SELECT ${counts} FROM ledger_requests WHERE session_id = ?`).get(query.sessionId);
+  const turn = turnId === null || accounting === 'transcript' ? null : db.prepare(`
+    SELECT ${counts} FROM ledger_requests WHERE session_id = ? AND turn_id = ? AND scope = 'main'
   `).get(query.sessionId, turnId);
-  const tools = turnId === null ? [] : db.prepare(`
+  const tools = turnId === null || accounting === 'transcript' ? [] : db.prepare(`
     SELECT name, outcome, COUNT(*) AS count FROM tool_calls
     WHERE session_id = ? AND turn_id = ? AND agent_id IS NULL GROUP BY name, outcome ORDER BY name, outcome
   `).all(query.sessionId, turnId);
-  return { view: query.view, latest, summary, turn, tools };
+  return { view: query.view, latest, summary, turn, tools, accounting };
 }
 
 function groups(db: DatabaseSync, query: Extract<ViewQuery, { view: 'groups' }>) {
@@ -50,21 +52,28 @@ function groups(db: DatabaseSync, query: Extract<ViewQuery, { view: 'groups' }>)
 
 function requests(db: DatabaseSync, query: Extract<ViewQuery, { view: 'requests' }>) {
   const { where, values } = requestFilter(query.filters, query.group);
-  const total = db.prepare(`SELECT COUNT(*) AS count FROM requests ${where}`).get(...values)?.count;
+  const total = db.prepare(`SELECT COUNT(*) AS count FROM ledger_requests ${where}`).get(...values)?.count;
   if (typeof total !== 'number') throw new Error('Insights could not count requests.');
   const size = 6;
   const paging = pageOf(total, query.page, size);
   const rows = db.prepare(`
-    SELECT ${requestColumns} FROM requests ${where} ${latestFirst} LIMIT ? OFFSET ?
+    SELECT ${requestColumns} FROM ledger_requests ${where} ${latestFirst} LIMIT ? OFFSET ?
   `).all(...values, size, paging.page * size);
   return { view: query.view, ...paging, rows };
 }
 
 function detail(db: DatabaseSync, query: Extract<ViewQuery, { view: 'detail' }>) {
-  const row = db.prepare(`SELECT ${requestColumns} FROM requests WHERE id = ?`).get(query.id) ?? null;
-  const tools = db.prepare(`
+  const row = db.prepare(`SELECT ${requestColumns} FROM ledger_requests WHERE id = ?`).get(query.id) ?? null;
+  const tools = row?.identity_source === 'transcript_response' ? db.prepare(`
+    SELECT COALESCE(proposal.name, 'Tool') AS name, result.outcome, COUNT(*) AS count
+    FROM ledger_requests AS request
+    JOIN transcript_tool_proposals AS proposal ON proposal.response_id = request.transcript_row_id
+    JOIN transcript_tool_results AS result ON result.tool_use_id = proposal.tool_use_id
+      AND result.session_id = request.session_id AND result.agent_key = COALESCE(request.agent_id, '')
+    WHERE request.id = ? GROUP BY proposal.name, result.outcome ORDER BY proposal.name, result.outcome
+  `).all(query.id) : db.prepare(`
     SELECT calls.name, calls.outcome, COUNT(*) AS count
-    FROM requests AS request
+    FROM ledger_requests AS request
     JOIN json_each(request.proposed_tools) AS proposal
     JOIN tool_calls AS calls ON calls.tool_use_id = proposal.value
       AND calls.session_id = request.session_id AND calls.agent_id IS request.agent_id
@@ -87,7 +96,7 @@ export function readView(db: DatabaseSync, query: ViewQuery) {
 export function* exportRequests(db: DatabaseSync, sessionId: string | null) {
   const { where, values } = requestFilter({ ...allRequests, sessionId });
   const rows = db.prepare(`
-    SELECT ${requestColumns}, session_id, turn_id FROM requests ${where} ${latestFirst}
+    SELECT ${requestColumns}, session_id, turn_id FROM ledger_requests ${where} ${latestFirst}
   `).iterate(...values);
   for (const row of rows) {
     yield { version: 1, session_id: row.session_id, turn_id: row.turn_id, ...request(row) };

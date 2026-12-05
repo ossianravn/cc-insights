@@ -1,6 +1,6 @@
 # Claude Code Insights
 
-Claude Code Insights records request usage, effort, and tool outcomes to local SQLite. The current development build records native Claude Code model steps and groups completed requests by the client-reported effort. It keeps missing usage visible and preserves the distinction between main and subagent requests. Insights can collect with its status pane closed.
+Claude Code Insights records request usage, effort, and tool outcomes to local SQLite. It groups completed responses by recorded effort and keeps missing usage visible. It collects live data with the pane closed and can import older Claude Code transcripts.
 
 ## Try the development build
 
@@ -17,5 +17,15 @@ On Windows, the database defaults to `%LOCALAPPDATA%/cc-insights/insights.sqlite
 Run `node helper/main.mts enrich-reasoning <session-id> <transcript.jsonl> [subagent-transcript.jsonl ...]` with the paths for a recorded session. The helper adds counts when the transcript proves a unique tool-ID match in the same conversation and agent loop and agrees with the recorded final usage. Unmatched counts remain unknown. Repeating the command with the same files leaves the totals unchanged.
 
 The report includes the count of requests with exact reasoning and the sum over those requests. Reasoning share uses the output tokens from that same set of requests. [Matching rules and verified results](docs/phase-b.md)
+
+## Import and keep history
+
+Run `node helper/main.mts import <transcript.jsonl-or-directory> [...]` to import selected sources, or `node helper/main.mts import --projects` to scan your Claude Code projects directory. The latter uses `CLAUDE_CONFIG_DIR` when set and otherwise starts at `~/.claude/projects`. For a conversation that ran subagents, include its subagent files or select the project directory.
+
+Run the same import command to pick up appended records. Use `node helper/main.mts import-status` to see incomplete or missing files, archived responses, and the number of sessions where native records already supply the totals. Now and Requests use the same ledger as the CLI.
+
+An unrecorded conversation can use its transcript as the source for usage. Run import again after resuming one of those conversations to include new responses. A conversation that already has native records keeps them as its accounting source. To report the full transcript for such a conversation, import it into a separate ledger using `CC_INSIGHTS_DATA_DIR`. [Import rules and verified results](docs/phase-d.md)
+
+Ingested history stays in SQLite after Claude Code removes the original logs. Run `node helper/main.mts backup <new-sqlite-file>` for a standalone SQLite snapshot, or use `export` for JSONL response records. To delete the Insights history, close the sessions using the ledger and remove its data directory.
 
 The same ledger supplies the [Now and Requests views](docs/phase-c.md).

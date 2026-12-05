@@ -22,7 +22,8 @@ function model(value: string): string {
   return value.startsWith('claude-') ? value.slice('claude-'.length) : value;
 }
 
-function time(value: number): string {
+function time(value: number | null): string {
+  if (value === null) return 'Time unknown';
   const date = new Date(value);
   const pad = (part: number) => String(part).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
@@ -76,6 +77,7 @@ function now({ Box, Text, Button }: Kit, state: PaneState, data: NowView, press:
       <Text bold>This conversation</Text>
       {data.summary.requests ? <Text>{volume(data.summary)}</Text> : <Text dimColor>No completed responses.</Text>}
       {data.summary.requests ? <Text dimColor>{reasoning(data.summary)}</Text> : null}
+      {data.accounting === 'transcript' ? <Text dimColor>New responses appear after transcript import.</Text> : null}
       <Text dimColor>{context
         ? `Current context ${tokens(context.tokens)} / ${tokens(context.window)} input tokens`
         : 'Current context unavailable'}</Text>
@@ -86,7 +88,8 @@ function now({ Box, Text, Button }: Kit, state: PaneState, data: NowView, press:
 function groups(kit: Kit, state: PaneState, data: GroupView, press: Press) {
   const { Box, Text, Button } = kit;
   const period = state.period === 'week' ? 'Past 7 days' : state.period === 'month' ? 'Past 30 days' : 'All time';
-  const scope = state.scope === 'main' ? 'Main only' : state.scope === 'subagent' ? 'Subagents only' : 'All scopes';
+  const scopeLabels = { main: 'Main only', subagent: 'Subagents only', unknown: 'Unknown scope' };
+  const scope = state.scope === null ? 'All scopes' : scopeLabels[state.scope];
   return <Box flexDirection="column" gap={1}>
     <Box gap={1} flexWrap="wrap">
       <Button key="session" label={state.currentSessionOnly ? 'This conversation' : 'All conversations'} onPress={press('session')} />
@@ -134,15 +137,25 @@ function detail({ Box, Text, Button }: Kit, state: PaneState, data: DetailView, 
     <Button key="back" label={back} hotkey="b" onPress={press('back')} />
     <Text dimColor>This response is no longer available.</Text>
   </Box>;
-  const elapsed = row.ended_at >= row.started_at ? `${tokens(row.ended_at - row.started_at)} ms` : 'Unknown duration';
+  const elapsed = row.started_at !== null && row.ended_at !== null && row.ended_at >= row.started_at
+    ? `${tokens(row.ended_at - row.started_at)} ms` : 'Unknown duration';
+  const location = row.step_index === null ? `${row.scope} · Imported transcript` : `${row.scope} step ${row.step_index + 1} · ${elapsed}`;
   const source = row.reasoning_source === 'transcript_tool_use_ids' ? 'Matched transcript usage'
+    : row.reasoning_source === 'transcript_usage' ? 'Recorded transcript usage'
     : row.reasoning_source === 'native_usage' ? 'Claude Code usage' : null;
+  const effortLabels: Record<string, string> = {
+    client_resolved: 'Effort reported by Claude Code',
+    transcript_observed: 'Effort recorded in transcript',
+    conflict: 'Recorded effort values disagree.',
+  };
   return <Box flexDirection="column" gap={1}>
     <Button key="back" label={back} hotkey="b" onPress={press('back')} />
     <Box flexDirection="column">
       <Text bold>{`${model(row.model)} · ${effort(row.effort)}`}</Text>
-      <Text dimColor>{`${time(row.ended_at)} · ${row.scope} step ${row.step_index + 1} · ${elapsed}`}</Text>
-      <Text dimColor>{row.effort_state === 'client_resolved' ? 'Effort reported by Claude Code' : 'Effort evidence unavailable'}</Text>
+      <Text dimColor>{`${time(row.ended_at)} · ${location}`}</Text>
+      <Text dimColor>{effortLabels[row.effort_state] ?? 'Effort evidence unavailable'}</Text>
+      {row.project_path ? <Text dimColor>{row.project_path}</Text> : null}
+      {row.client_version ? <Text dimColor>{`Claude Code ${row.client_version}`}</Text> : null}
     </Box>
     <Box flexDirection="column">
       <Text bold>{`${tokens(row.processed_tokens)} processed · ${tokens(row.output_tokens)} output`}</Text>

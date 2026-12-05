@@ -35,8 +35,8 @@ function samples(): Samples {
 function add(sample: Samples, row: UsageRow) {
   sample.requests += 1;
   if (row.effort !== null) sample.observedEffort += 1;
-  sample.turns.add(JSON.stringify([row.session_id, row.turn_id]));
-  sample.sessions.add(row.session_id ?? null);
+  if (typeof row.turn_id === 'string') sample.turns.add(JSON.stringify([row.session_id, row.turn_id]));
+  if (typeof row.session_id === 'string') sample.sessions.add(row.session_id);
   if (typeof row.processed_tokens === 'number') sample.processed.push(row.processed_tokens);
   if (typeof row.output_tokens === 'number') sample.output.push(row.output_tokens);
   if (typeof row.reasoning_tokens !== 'number') return;
@@ -99,7 +99,7 @@ export function effortReport(db: DatabaseSync, filters: RequestFilters) {
   const rows = db.prepare(`
     SELECT session_id, turn_id, ${requestModel} AS model, effort, effort_state, ${requestScope} AS scope,
            processed_tokens, output_tokens, reasoning_tokens
-    FROM requests ${where}
+    FROM ledger_requests ${where}
     ORDER BY model, effort, scope
   `).iterate(...values);
   for (const row of rows) {

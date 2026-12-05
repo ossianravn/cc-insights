@@ -2,7 +2,7 @@ import type { SQLInputValue } from 'node:sqlite';
 import type { GroupKey, RequestFilters } from '../core/views.ts';
 
 export const requestModel = 'COALESCE(reported_model, requested_model)';
-export const requestScope = "CASE WHEN agent_id IS NULL THEN 'main' ELSE 'subagent' END";
+export const requestScope = 'scope';
 export const allRequests: RequestFilters = { sessionId: null, since: null, scope: null };
 
 export function requestFilter(filters: RequestFilters, group: GroupKey | null = null) {

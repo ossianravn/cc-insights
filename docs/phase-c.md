@@ -8,7 +8,7 @@ Open `/cc-insights` in Claude Code. The name distinguishes this pane from Claude
 
 On the terminal, press **N** for Now, **R** for Requests, **U** to refresh, the displayed number to open a group or response, and **B** to go back. Tab and Enter operate the controls, and Page Up and Page Down scroll. Esc closes the pane.
 
-Provider and project attribution are unavailable on the current records. The views use observed model, effort, scope, conversation, and time. The ledger stays local and collection runs independently of the pane.
+The views use observed model, effort, scope, conversation, and time. Imported responses can also show the project path and Claude Code version recorded in their transcript. The ledger stays local and collection runs independently of the pane. [Historical import](phase-d.md)
 
 ## Check both surfaces
 
