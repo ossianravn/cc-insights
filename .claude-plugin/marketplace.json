@@ -1,0 +1,6 @@
+{
+  "name": "cc-insights-dev",
+  "owner": { "name": "Ossian Ravn" },
+  "description": "Local development builds of Claude Code Insights.",
+  "plugins": [{ "name": "cc-insights", "source": "./" }]
+}

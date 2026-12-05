@@ -1,0 +1,21 @@
+# Claude Code Insights
+
+Claude Code Insights records request usage, effort, and tool outcomes to local SQLite. The current development build records native Claude Code model steps and groups completed requests by the client-reported effort. It keeps missing usage visible and preserves the distinction between main and subagent requests. Insights can collect with its status pane closed.
+
+## Try the development build
+
+- Install Node.js 24 and make `node` available to the Claude Code engine, or set `CC_INSIGHTS_NODE` to an absolute Node executable path.
+- Run `claude --plugin-dir .` from the repository. Enter `/cc-insights` to open Now or `/cc-insights requests` to open Requests.
+- In the pane, select an effort group to browse its responses. Select a response for its input, cache, output, exact reasoning evidence, and tool outcomes.
+- Run `/insights-probe` for persistence diagnostics. Run `node helper/main.mts report [session-id]` for totals or `node helper/main.mts export [session-id]` for versioned JSONL request records.
+- Run `npm test`, `npm run typecheck`, and `claude plugin validate .` to check the local build.
+
+On Windows, the database defaults to `%LOCALAPPDATA%/cc-insights/insights.sqlite`. Set `CC_INSIGHTS_DATA_DIR` to an absolute directory to override the default. The ledger contains metadata and counts. It stores tool names and stable tool IDs without storing tool arguments, prompt text, or response text.
+
+## Add exact reasoning counts
+
+Run `node helper/main.mts enrich-reasoning <session-id> <transcript.jsonl> [subagent-transcript.jsonl ...]` with the paths for a recorded session. The helper adds counts when the transcript proves a unique tool-ID match in the same conversation and agent loop and agrees with the recorded final usage. Unmatched counts remain unknown. Repeating the command with the same files leaves the totals unchanged.
+
+The report includes the count of requests with exact reasoning and the sum over those requests. Reasoning share uses the output tokens from that same set of requests. [Matching rules and verified results](docs/phase-b.md)
+
+The same ledger supplies the [Now and Requests views](docs/phase-c.md).

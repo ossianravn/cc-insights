@@ -1,0 +1,50 @@
+export type TokenUsage = {
+  input: number | null;
+  cacheRead: number | null;
+  cacheWrite: number | null;
+  output: number | null;
+  reasoning: number | null;
+};
+
+export type StepObservation = {
+  kind: 'step';
+  turnId: string;
+  agentId: string | null;
+  index: number;
+  requestedModel: string;
+  reportedModel: string | null;
+  effort: string | number | null;
+  startedAt: number;
+  endedAt: number;
+  stopReason: string | null;
+  usage: TokenUsage | null;
+  proposedTools: string[];
+};
+
+export type TurnObservation = {
+  kind: 'turn';
+  turnId: string;
+  agentId: string | null;
+  endedAt: number;
+  durationMs: number;
+  reason: 'answer' | 'aborted' | 'refusal' | 'error';
+};
+
+export type ToolObservation = {
+  kind: 'tool';
+  turnId: string | null;
+  agentId: string | null;
+  toolUseId: string;
+  name: string;
+  outcome: 'succeeded' | 'execution_error' | 'denied' | 'unresolved';
+  startedAt: number;
+  endedAt: number;
+};
+
+export type Observation = StepObservation | TurnObservation | ToolObservation;
+export type AppendBatch = {
+  version: 1;
+  sessionId: string;
+  entrypoint: string | null;
+  observations: Observation[];
+};
