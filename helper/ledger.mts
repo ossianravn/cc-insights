@@ -14,6 +14,8 @@ const migrations = [
   { version: 2, file: new URL('../db/migrations/002-request-reasoning.sql', import.meta.url) },
   { version: 3, file: new URL('../db/migrations/003-transcript-history.sql', import.meta.url) },
   { version: 4, file: new URL('../db/migrations/004-request-evidence.sql', import.meta.url) },
+  { version: 5, file: new URL('../db/migrations/005-collection-evidence.sql', import.meta.url) },
+  { version: 6, file: new URL('../db/migrations/006-collection-lifecycle.sql', import.meta.url) },
 ];
 
 export function databasePath(): string {
@@ -108,6 +110,14 @@ function insertObservation(db: DatabaseSync, sessionId: string, event: Observati
         usage?.cacheRead ?? null, usage?.cacheWrite ?? null, usage?.output ?? null,
         usage?.reasoning ?? null, JSON.stringify(event.proposedTools),
       );
+      if (event.observedEffort !== undefined || event.effortSource !== undefined) {
+        db.prepare(`
+          INSERT INTO native_effort_evidence (native_id, observed_effort, source)
+          SELECT id, ?, ? FROM model_steps WHERE session_id = ? AND turn_id = ? AND agent_key = ? AND step_index = ?
+          ON CONFLICT DO NOTHING
+        `).run(event.observedEffort == null ? null : JSON.stringify(event.observedEffort),
+          event.effortSource ?? 'hook_observed', sessionId, event.turnId, event.agentId ?? '', event.index);
+      }
       return;
     }
     case 'turn':
@@ -127,7 +137,7 @@ function insertObservation(db: DatabaseSync, sessionId: string, event: Observati
   }
 }
 
-export function appendBatch(db: DatabaseSync, batch: AppendBatch): void {
+export function appendBatch(db: DatabaseSync, batch: AppendBatch, trackCapture = false): void {
   const observed = batch.observations.map(event => ({
     event,
     assignment: event.kind === 'step' && event.diagnostics
@@ -141,6 +151,12 @@ export function appendBatch(db: DatabaseSync, batch: AppendBatch): void {
     for (const { event, assignment } of observed) {
       insertObservation(db, batch.sessionId, event, batch.entrypoint);
       if (event.kind === 'step' && assignment) writeDiagnostics(db, batch.sessionId, event, assignment, batch.entrypoint);
+    }
+    if (trackCapture) {
+      db.prepare(`
+        INSERT INTO capture_state (session_id, last_write_at) VALUES (?, ?)
+        ON CONFLICT (session_id) DO UPDATE SET last_write_at = excluded.last_write_at
+      `).run(batch.sessionId, Date.now());
     }
   });
 }

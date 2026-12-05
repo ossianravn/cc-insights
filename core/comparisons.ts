@@ -1,5 +1,6 @@
 import { evidenceCount, evidenceObject, evidenceText, type EvidenceEffort } from './evidence.ts';
 import type { Scope } from './views.ts';
+import { metrics, type Metric, type EffortEvidence } from './trends.ts';
 
 export type Period = {
   start: string;
@@ -11,6 +12,7 @@ export type Period = {
 export type ComparableWork = {
   model?: string;
   effort?: EvidenceEffort;
+  effortEvidence?: EffortEvidence;
   scope?: Scope;
   project?: string;
   position?: 'first' | 'later' | 'unknown';
@@ -26,6 +28,7 @@ export type ComparisonDefinition = {
   current: Period;
   sessionId?: string;
   comparable: ComparableWork;
+  metric?: Metric;
 };
 
 function object(value: unknown, keys: readonly string[], label: string) {
@@ -81,7 +84,7 @@ function period(value: unknown): Period {
 
 function comparable(value: unknown): ComparableWork {
   const row = object(value, [
-    'model', 'effort', 'scope', 'project', 'position', 'stopReason', 'reasoningCoverage',
+    'model', 'effort', 'effortEvidence', 'scope', 'project', 'position', 'stopReason', 'reasoningCoverage',
     'minPriorContext', 'maxPriorContext',
   ], 'comparable-work filters');
   const low = providedCount(row.minPriorContext, 'minimum prior context');
@@ -91,6 +94,7 @@ function comparable(value: unknown): ComparableWork {
     model: providedText(row.model, 'a model ID'),
     effort: row.effort === null ? null : typeof row.effort === 'number'
       ? providedCount(row.effort, 'effort') : providedText(row.effort, 'an effort level'),
+    effortEvidence: providedChoice(row.effortEvidence, ['verified', 'observed', 'unresolved'], 'effort evidence'),
     scope: providedChoice(row.scope, ['main', 'subagent', 'unknown'], 'scope'),
     project: providedText(row.project, 'a project path'),
     position: providedChoice(row.position, ['first', 'later', 'unknown'], 'request position'),
@@ -102,12 +106,13 @@ function comparable(value: unknown): ComparableWork {
 }
 
 export function parseComparisonDefinition(value: unknown): ComparisonDefinition {
-  const row = object(value, ['timeZone', 'baseline', 'current', 'sessionId', 'comparable'], 'comparison definition');
+  const row = object(value, ['timeZone', 'baseline', 'current', 'sessionId', 'comparable', 'metric'], 'comparison definition');
   const timeZone = text(row.timeZone, 'a time zone');
   new Intl.DateTimeFormat('en', { timeZone });
   return {
     timeZone, baseline: period(row.baseline), current: period(row.current),
     sessionId: providedText(row.sessionId, 'a conversation ID'),
     comparable: comparable(row.comparable ?? {}),
+    metric: providedChoice(row.metric, metrics, 'trend metric'),
   };
 }

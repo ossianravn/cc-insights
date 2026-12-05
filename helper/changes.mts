@@ -46,7 +46,8 @@ export function requestEvidence(db: DatabaseSync, id: number) {
   };
 }
 
-export function changes(db: DatabaseSync, sessionId: string | null, page: number, pageSize: number) {
+export function changes(db: DatabaseSync, sessionId: string | null, page: number, pageSize: number,
+  period?: { start: number; end: number; sessions: string[] }) {
   const rows = db.prepare(`
     WITH configuration_changes AS (
       SELECT log.id, log.session_id, log.observed_at, 'configuration' AS kind,
@@ -70,8 +71,8 @@ export function changes(db: DatabaseSync, sessionId: string | null, page: number
     ), request_values AS (
       SELECT id, session_id, ended_at AS observed_at,
         json_object('model', COALESCE(reported_model, requested_model), 'effort', effort,
-          'effortSource', effort_state) AS details,
-        json_array(COALESCE(reported_model, requested_model), effort, effort_state) AS value
+          'observedEffort', observed_effort, 'effortSource', effort_state) AS details,
+        json_array(COALESCE(reported_model, requested_model), effort, observed_effort, effort_state) AS value
       FROM ledger_requests
       WHERE session_id IS NOT NULL AND ended_at IS NOT NULL AND scope = 'main'
         AND (:session IS NULL OR session_id = :session)
@@ -81,14 +82,25 @@ export function changes(db: DatabaseSync, sessionId: string | null, page: number
     ), events AS (
       SELECT * FROM configuration_changes UNION ALL SELECT * FROM assignment_changes UNION ALL SELECT * FROM request_changes
     )
-    SELECT id, session_id, observed_at, kind, details
-    FROM events WHERE value IS NOT previous ORDER BY observed_at DESC, kind, id DESC
+    SELECT id, session_id, observed_at, kind, details,
+      CASE WHEN kind = 'configuration' THEN (SELECT client_version FROM config_snapshots WHERE id = events.previous)
+      END AS previous_version,
+      CASE WHEN kind = 'configuration' THEN (SELECT settings FROM config_snapshots WHERE id = events.previous)
+      END AS previous_settings,
+      CASE WHEN kind = 'assignment' THEN json_extract(events.previous, '$[1]') END AS previous_marker
+    FROM events WHERE value IS NOT previous
+      AND (:start IS NULL OR (observed_at >= :start AND observed_at < :end AND kind <> 'request'
+        AND session_id IN (SELECT value FROM json_each(:sessions))))
+    ORDER BY observed_at DESC, kind, id DESC
     LIMIT :limit OFFSET :offset
-  `).all({ ':session': sessionId, ':limit': pageSize + 1, ':offset': page * pageSize });
+  `).all({ ':session': sessionId, ':limit': pageSize + 1, ':offset': page * pageSize,
+    ':start': period?.start ?? null, ':end': period?.end ?? null, ':sessions': JSON.stringify(period?.sessions ?? []) });
   return {
     page, hasMore: rows.length > pageSize,
     entries: rows.slice(0, pageSize).map(row => ({
-      id: row.id, sessionId: row.session_id, observedAt: row.observed_at, kind: row.kind, details: storedJson(row.details),
+      id: row.id, sessionId: row.session_id, observedAt: row.observed_at, kind: row.kind,
+      details: { ...(storedJson(row.details) as object), previousVersion: row.previous_version,
+        previousSettings: storedJson(row.previous_settings), previousMarker: row.previous_marker },
     })),
   };
 }

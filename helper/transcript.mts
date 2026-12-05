@@ -10,6 +10,7 @@ export type TranscriptResponse = {
   tools: Set<string>;
   finalUsage: Set<string>;
   reasoning: number | null;
+  reportedReasoning: Set<number>;
   conflicted: boolean;
 };
 
@@ -20,6 +21,7 @@ function collectUsage(response: TranscriptResponse, message: Record<string, unkn
   const { input, cacheRead: read, cacheWrite: write, output, reasoning } = values;
   if (input === null || read === null || write === null || output === null) return;
   response.finalUsage.add(JSON.stringify([model, stopReason, input, read, write, output]));
+  if (reasoning !== null) response.reportedReasoning.add(reasoning);
 
   if (invalidReasoning || (reasoning !== null && response.reasoning !== null && response.reasoning !== reasoning)) {
     response.conflicted = true;
@@ -39,7 +41,7 @@ function collectResponse(responses: Map<string, TranscriptResponse>, row: Record
     : row.isSidechain === false && (row.agentId === null || row.agentId === undefined);
   const response = responses.get(id) ?? {
     messageId: id, providerRequestId: null, agentId, tools: new Set<string>(),
-    finalUsage: new Set<string>(), reasoning: null, conflicted: false,
+    finalUsage: new Set<string>(), reasoning: null, reportedReasoning: new Set<number>(), conflicted: false,
   };
   if (!knownLoop || response.agentId !== agentId) response.conflicted = true;
   if (typeof row.requestId === 'string' && row.requestId.length > 0) {

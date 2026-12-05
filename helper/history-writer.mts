@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 import type { TokenUsage } from '../core/observations.ts';
-import type { HistoryRecord, HistoryResponse } from './history-parser.mts';
+import { verifiedTranscriptEffort, type HistoryRecord, type HistoryResponse } from './history-parser.mts';
 import { parseTokenUsage } from './protocol.mts';
 import { metadataText } from './transcript-schema.mts';
 
@@ -89,6 +89,15 @@ export function historyWriter(db: DatabaseSync) {
   const addMembership = db.prepare(`
     INSERT INTO transcript_memberships (response_id, session_id) VALUES (?, ?) ON CONFLICT DO NOTHING
   `);
+  const addOrigin = db.prepare(`
+    INSERT INTO transcript_origins (transcript_id, session_id, path) VALUES (?, ?, ?) ON CONFLICT DO NOTHING
+  `);
+  const addEffort = db.prepare(`
+    INSERT INTO transcript_effort_observations (transcript_id, observed_effort) VALUES (?, ?) ON CONFLICT DO NOTHING
+  `);
+  const verifyEffort = db.prepare(`
+    INSERT INTO transcript_effort_evidence (transcript_id, resolver_version) VALUES (?, 2) ON CONFLICT DO NOTHING
+  `);
   const addProposal = db.prepare(`
     INSERT INTO transcript_tool_proposals (response_id, tool_use_id, name) VALUES (?, ?, ?)
     ON CONFLICT (response_id, tool_use_id) DO UPDATE SET name = COALESCE(transcript_tool_proposals.name, excluded.name)
@@ -147,6 +156,9 @@ export function historyWriter(db: DatabaseSync) {
     if (typeof saved?.id !== 'number') throw new Error('Could not store transcript response identity.');
     addMembership.run(saved.id, record.sessionId);
     addMembership.run(saved.id, record.ownerSessionId);
+    if (record.sessionId === record.ownerSessionId) addOrigin.run(saved.id, record.sessionId, path);
+    if (newEffort !== null) addEffort.run(saved.id, newEffort);
+    if (verifiedTranscriptEffort(record)) verifyEffort.run(saved.id);
     for (const tool of record.proposals) addProposal.run(saved.id, tool.id, tool.name);
     return existingStop === null && stop !== null ? 1 : 0;
   };

@@ -1,16 +1,18 @@
-import { closeSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
-import { resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
 import { parseComparisonDefinition } from '../core/comparisons.ts';
 import { parseViewQuery } from '../core/views.ts';
+import { capture, captureStatus } from './capture.mts';
 import { changes } from './changes.mts';
 import { comparison, exportComparison, replayComparison, saveComparison } from './comparison.mts';
 import { claudeProjectsPath, importHistory, importStatus } from './history-import.mts';
 import { appendBatch, databasePath, openLedger, report } from './ledger.mts';
 import { parseBatch } from './protocol.mts';
 import { activeSessionTranscripts, enrichReasoning } from './reasoning.mts';
-import { exportRequestCsv, exportRequests, readView } from './views.mts';
+import { exportRequestCsv, exportRequests, readView, selectedRequests } from './views.mts';
 
 async function backupLedger(source: string, destination: string) {
   const db = new DatabaseSync(source, { readOnly: true });
@@ -56,7 +58,8 @@ function readJson(path?: string): unknown {
 
 const ledgerOperations = new Set([
   'append', 'report', 'enrich-reasoning', 'enrich-session', 'view', 'export', 'export-csv', 'import', 'import-status', 'changes', 'request',
-  'compare', 'save-comparison', 'export-comparison', 'list-comparisons',
+  'compare', 'save-comparison', 'export-comparison', 'export-selection', 'list-comparisons',
+  'capture', 'capture-status',
 ]);
 
 async function main([operation, operand, ...args]: string[]) {
@@ -81,8 +84,14 @@ async function main([operation, operand, ...args]: string[]) {
     if (operation === 'append') {
       appendBatch(db, parseBatch(readFileSync(0, 'utf8')));
       process.stdout.write(JSON.stringify({ version: 1, committed: true }));
+    } else if (operation === 'capture') {
+      writeJson(capture(db, readJson()));
+    } else if (operation === 'capture-status') {
+      if (!operand) throw new Error('Usage: node helper/main.mts capture-status <session-id>');
+      writeJson(captureStatus(db, operand));
     } else if (operation === 'report') {
-      process.stdout.write(JSON.stringify({ path, ...report(db, operand ?? null) }, null, 2));
+      const currentCapture = operand ? captureStatus(db, operand) : undefined;
+      process.stdout.write(JSON.stringify({ path, ...report(db, operand ?? null), capture: currentCapture }, null, 2));
     } else if (operation === 'view') {
       const query = parseViewQuery(JSON.parse(readFileSync(0, 'utf8')));
       process.stdout.write(JSON.stringify({ version: 1, ...readView(db, query) }));
@@ -94,6 +103,16 @@ async function main([operation, operand, ...args]: string[]) {
       for (const line of exportRequestCsv(db, operand ?? null)) {
         if (!process.stdout.write(line + '\r\n')) await once(process.stdout, 'drain');
       }
+    } else if (operation === 'export-selection') {
+      const selection = parseViewQuery(readJson());
+      if (selection.view !== 'requests') throw new Error('A request selection is required.');
+      const rows = selectedRequests(db, selection);
+      const folder = join(dirname(path), 'exports');
+      mkdirSync(folder, { recursive: true });
+      const destination = join(folder, `insights-requests-${randomUUID()}.json`);
+      writeFileSync(destination, JSON.stringify({ version: 1, selection, rows }, null, 2) + '\n',
+        { encoding: 'utf8', flag: 'wx' });
+      writeJson({ path: destination, requests: rows.length });
     } else if (operation === 'import') {
       process.stdout.write(JSON.stringify({ ...importHistory(db, importPaths), status: importStatus(db) }, null, 2) + '\n');
     } else if (operation === 'import-status') {
@@ -109,7 +128,7 @@ async function main([operation, operand, ...args]: string[]) {
       writeJson(comparison(db, parseComparisonDefinition(readJson(operand))));
     } else if (operation === 'save-comparison') {
       if (!operand) throw new Error('Usage: node helper/main.mts save-comparison <name> <definition.json>');
-      writeJson(saveComparison(db, operand, parseComparisonDefinition(readJson(args[0]))));
+      writeJson(saveComparison(db, operand, parseComparisonDefinition(readJson(args[0] === '-' ? undefined : args[0])), args[1]));
     } else if (operation === 'export-comparison') {
       if (!operand) throw new Error('Usage: node helper/main.mts export-comparison <name>');
       const payload = exportComparison(db, operand) + '\n';

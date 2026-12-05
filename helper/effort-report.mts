@@ -2,8 +2,9 @@ import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 import type { RequestFilters } from '../core/views.ts';
 import { requestFilter, requestModel, requestScope } from './request-filter.mts';
 
-type UsageRow = Record<string, SQLOutputValue>;
-type Dimensions = { model: SQLOutputValue; effort: SQLOutputValue; effort_state: SQLOutputValue; scope: SQLOutputValue };
+type UsageRow = Partial<Record<'effort' | 'turn_id' | 'session_id' | 'processed_tokens' | 'output_tokens' |
+  'reasoning_tokens', SQLOutputValue>>;
+type Dimensions = { model: SQLOutputValue; effort: SQLOutputValue; scope: SQLOutputValue };
 type Samples = {
   requests: number;
   observedEffort: number;
@@ -34,7 +35,7 @@ function samples(): Samples {
 
 function add(sample: Samples, row: UsageRow) {
   sample.requests += 1;
-  if (row.effort !== null) sample.observedEffort += 1;
+  if (typeof row.effort === 'string' || typeof row.effort === 'number') sample.observedEffort += 1;
   if (typeof row.turn_id === 'string') sample.turns.add(JSON.stringify([row.session_id, row.turn_id]));
   if (typeof row.session_id === 'string') sample.sessions.add(row.session_id);
   if (typeof row.processed_tokens === 'number') sample.processed.push(row.processed_tokens);
@@ -100,7 +101,7 @@ export function summarizeRequests(rows: Iterable<UsageRow>) {
 
 export function effortReport(db: DatabaseSync, filters: RequestFilters) {
   const totals = samples();
-  const groups = new Map<string, { dimensions: Dimensions; values: Samples }>();
+  const groups = new Map<string, { dimensions: Dimensions; values: Samples; sources: Map<string, number> }>();
   const { where, values } = requestFilter(filters);
   const rows = db.prepare(`
     SELECT session_id, turn_id, ${requestModel} AS model, effort, effort_state, ${requestScope} AS scope,
@@ -109,14 +110,19 @@ export function effortReport(db: DatabaseSync, filters: RequestFilters) {
     ORDER BY model, effort, scope
   `).iterate(...values);
   for (const row of rows) {
-    const dimensions = { model: row.model ?? null, effort: row.effort ?? null,
-      effort_state: row.effort_state ?? null, scope: row.scope ?? null };
+    const dimensions = { model: row.model ?? null, effort: row.effort ?? null, scope: row.scope ?? null };
     const key = JSON.stringify(dimensions);
-    const group = groups.get(key) ?? { dimensions, values: samples() };
+    const group = groups.get(key) ?? { dimensions, values: samples(), sources: new Map<string, number>() };
+    const source = typeof row.effort_state === 'string' ? row.effort_state : 'unknown';
+    group.sources.set(source, (group.sources.get(source) ?? 0) + 1);
     add(group.values, row);
     add(totals, row);
     groups.set(key, group);
   }
   return { totals: summarize(totals),
-    effort: [...groups.values()].map(({ dimensions, values }) => ({ ...dimensions, ...summarize(values) })) };
+    effort: [...groups.values()].map(({ dimensions, values, sources }) => ({
+      ...dimensions, ...summarize(values),
+      effort_state: sources.size === 1 ? sources.keys().next().value ?? 'unknown' : 'mixed',
+      effort_sources: [...sources].map(([state, requests]) => ({ state, requests })),
+    })) };
 }

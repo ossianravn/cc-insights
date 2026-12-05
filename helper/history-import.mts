@@ -5,6 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { checkpoint, fileUnchanged, openedSnapshot, readBatch } from './history-file.mts';
 import { transcriptParserVersion } from './history-parser.mts';
 import { historyWriter } from './history-writer.mts';
+import { reconcileImportedTranscripts } from './history-lifecycle.mts';
 import { transaction } from './ledger.mts';
 
 type Status = 'complete' | 'partial' | 'pending' | 'missing' | 'changed';
@@ -181,7 +182,7 @@ function discover(inputs: readonly string[], known: Set<string>) {
   return { paths: [...files].sort(), missing };
 }
 
-export function importHistory(db: DatabaseSync, paths: readonly string[]) {
+export function importHistory(db: DatabaseSync, paths: readonly string[], reconcileSources = true) {
   const known = new Set<string>();
   for (const row of db.prepare('SELECT path FROM ingestion_cursors').iterate()) {
     if (typeof row.path === 'string') known.add(row.path);
@@ -213,6 +214,7 @@ export function importHistory(db: DatabaseSync, paths: readonly string[]) {
       }
     });
   }
+  if (reconcileSources) reconcileImportedTranscripts(db, sources.paths);
   return { ...result, missing: sources.missing.size };
 }
 

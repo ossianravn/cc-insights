@@ -89,7 +89,10 @@ test('upgrading a v1 ledger enriches only completed responses with a one-to-one 
     assert.equal(result.totals.known_reasoning, 57);
     assert.equal(result.totals.reasoning_share, 57 / 200);
     assert.deepEqual(result.effort.map(group => [group.effort, group.scope, group.exact_reasoning, group.known_reasoning]),
-      [['high', 'main', 1, 57], ['low', 'subagent', 1, 0]]);
+      [[null, 'main', 1, 57], [null, 'subagent', 1, 0]]);
+    const observed = db.prepare('SELECT observed_effort, effort_resolver_version FROM ledger_requests WHERE step_index = 0').get();
+    assert.equal(observed?.observed_effort, 'high');
+    assert.equal(observed?.effort_resolver_version, 1);
     assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 1);
     assert.equal(db.prepare('SELECT version FROM ledger_migrations').get()?.version, 2);
     assert.equal(db.prepare("SELECT COUNT(*) AS count FROM requests WHERE reasoning_source = 'transcript_tool_use_ids'").get()?.count, 2);
@@ -120,4 +123,42 @@ test('contradictory final receipts cannot turn an unknown count into an exact on
   } finally {
     db.close();
   }
+});
+
+test('a later contradictory block invalidates an already exact count', async t => {
+  const file = scratch(t);
+  const transcript = file('changed.jsonl');
+  const db = openLedger(':memory:');
+  const first = receipt('initial', ['read'], 57);
+  try {
+    appendBatch(db, { version: 1, sessionId, entrypoint: 'terminal', observations: [step(0, ['read'])] });
+    saveTranscript(transcript, [first]);
+    assert.equal((await enrichReasoning(db, sessionId, [transcript])).added, 1);
+    assert.equal(report(db, sessionId).totals.known_reasoning, 57);
+    saveTranscript(transcript, [first, receipt('initial', ['read'], 58)]);
+    assert.equal((await enrichReasoning(db, sessionId, [transcript])).conflicts, 1);
+    assert.equal((await enrichReasoning(db, sessionId, [transcript])).remainingUnknown, 1);
+    assert.equal(report(db, sessionId).totals.exact_reasoning, 0);
+    const row = db.prepare('SELECT reasoning_tokens, reasoning_issue FROM requests').get();
+    assert.equal(row?.reasoning_tokens, null);
+    assert.equal(row?.reasoning_issue, 'conflict');
+  } finally {
+    db.close();
+  }
+});
+
+test('a later response sharing a tool ID invalidates a previously unique match', async t => {
+  const file = scratch(t);
+  const transcript = file('ambiguous.jsonl');
+  const db = openLedger(':memory:');
+  const first = receipt('initial', ['read'], 57);
+  try {
+    appendBatch(db, { version: 1, sessionId, entrypoint: 'terminal', observations: [step(0, ['read'])] });
+    saveTranscript(transcript, [first]);
+    assert.equal((await enrichReasoning(db, sessionId, [transcript])).added, 1);
+    saveTranscript(transcript, [first, receipt('other-request', ['read'], 57)]);
+    assert.equal((await enrichReasoning(db, sessionId, [transcript])).conflicts, 1);
+    assert.equal((await enrichReasoning(db, sessionId, [transcript])).conflicts, 0);
+    assert.equal(report(db, sessionId).totals.exact_reasoning, 0);
+  } finally { db.close(); }
 });

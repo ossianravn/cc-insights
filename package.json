@@ -1,11 +1,11 @@
 {
   "name": "cc-insights",
-  "version": "0.4.0",
+  "version": "0.4.2",
   "private": true,
   "type": "module",
   "engines": { "node": ">=24" },
   "scripts": {
-    "test": "node --test tests/history.test.mts tests/ledger.test.mts tests/phase-e.test.mts tests/reasoning.test.mts tests/views.test.mts",
+    "test": "node --test tests/capture.test.mts tests/history.test.mts tests/ledger.test.mts tests/phase-e.test.mts tests/reasoning.test.mts tests/views.test.mts",
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {

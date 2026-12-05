@@ -4,12 +4,14 @@ import type {
   TurnStepChunk,
   TurnStepResult,
 } from 'claude-code';
-import type { AppendBatch, Observation, ToolObservation } from '../core/observations';
+import type { ToolObservation } from '../core/observations';
+import type { TranscriptTarget } from '../core/delivery';
 import { evidenceCount, evidenceText, type ConfigurationSample } from '../core/evidence';
+import { captureError, collectorHost, newCollector } from './capture';
 import { collectConfiguration } from './configuration';
 import { insightsPane } from './pane';
 import { newPaneState } from './pane-state';
-import { openInsights, pressInsights, refreshVisibleNow } from './view-runtime';
+import { openInsights, pressInsights, readPanePreferences, refreshVisible } from './view-runtime';
 
 const command = 'insights-probe';
 const pane = 'insights-data-status';
@@ -33,68 +35,43 @@ async function* observeProposals(
   }
 }
 
-function message(error: unknown): string {
-  return error instanceof Error ? error.message.slice(0, 240) : 'Unknown helper error';
-}
-
-type Collector = {
-  entrypoint: string | null;
-  node: string;
-  failedWrites: number;
-  committedObservations: number;
-  lastWriteError: string | null;
-};
-
-async function save($: EngineInterface, collector: Collector, observation: Observation, knownSession?: string) {
-  try {
-    const batch: AppendBatch = {
-      version: 1,
-      sessionId: knownSession ?? await $.session.id(),
-      entrypoint: collector.entrypoint,
-      observations: [observation],
-    };
-    const result = await $.process.run([collector.node, `${$.plugin.root}/helper/main.mts`, 'append'], {
-      stdin: JSON.stringify(batch),
-      timeoutMs: 2_500,
-    });
-    if (result.exitCode !== 0) throw new Error(result.stderr.trim() || 'SQLite helper failed');
-    if (result.stdout.trim() !== '{"version":1,"committed":true}') {
-      throw new Error('SQLite helper did not acknowledge a durable write');
-    }
-    collector.committedObservations += 1;
-  } catch (error) {
-    collector.failedWrites += 1;
-    collector.lastWriteError = message(error);
-    $.ui.log(`Insights persistence: ${collector.lastWriteError}`, { to: 'debug' });
-  }
+async function transcriptTarget($: EngineInterface, sessionId: string): Promise<TranscriptTarget> {
+  const info = await $.session.info().catch(() => null);
+  return { sessionId, path: evidenceText(info?.transcriptPath) };
 }
 
 export const register: Register = on => {
   const insights = newPaneState();
   const activeTurns = new Map<string, {
-    sessionId: string; turnId: string; configuration: ConfigurationSample | null; priorContextTokens: number | null;
+    sessionId: string; turnId: string; configuration: ConfigurationSample | null;
+    priorContextTokens: number | null; transcript: TranscriptTarget | null;
   }>();
   const collectorEvents = new Set<string>();
-  const collector: Collector = {
-    entrypoint: null, node: 'node', failedWrites: 0, committedObservations: 0, lastWriteError: null,
-  };
+  const collector = newCollector();
+  const status = collector.status;
   let resultFields: string[] = [];
   let usageFields: string[] = [];
   let latestConfiguration: ConfigurationSample | null = null;
   let client = { clientVersion: null as string | null, builtAt: null as string | null };
 
   on('session.start', async ($, event, next) => {
-    collector.entrypoint = await $.env.get('CLAUDE_CODE_ENTRYPOINT').catch(() => undefined) ?? event.surface;
-    collector.node = await $.env.get('CC_INSIGHTS_NODE').catch(() => undefined) || 'node';
-    insights.node = collector.node;
+    status.entrypoint = await $.env.get('CLAUDE_CODE_ENTRYPOINT').catch(() => undefined) ?? event.surface;
+    status.node = await $.env.get('CC_INSIGHTS_NODE').catch(() => undefined) || 'node';
+    status.database = await $.env.get('CC_INSIGHTS_DATA_DIR').catch(() => undefined) || null;
+    insights.node = status.node;
     insights.terminal = event.surface === 'terminal';
+    await readPanePreferences($, insights);
     const version = await $.session.version().catch(() => null);
     client = { clientVersion: evidenceText(version?.version), builtAt: evidenceText(version?.builtAt) };
+    const identity = await $.session.id().catch(() => null);
+    if (identity) collector.setTarget(await transcriptTarget($, identity));
     latestConfiguration = await collectConfiguration($, client);
-    await save($, collector, { kind: 'configuration', sample: latestConfiguration });
+    const host = collectorHost($, insights);
+    await collector.save(host, { kind: 'configuration', sample: latestConfiguration }, identity ?? undefined);
+    await collector.boundary(host);
     await $.command.register({
       name: 'cc-insights', description: 'Open recorded token usage and response history',
-      argumentHint: '[now | requests | compare | changes | enrich]', immediate: true,
+      argumentHint: '[session | trends | requests | changes | enrich]', immediate: true,
     });
     await $.command.register({
       name: command,
@@ -105,7 +82,10 @@ export const register: Register = on => {
   });
 
   on('turn.start', async ($, event, next) => {
-    if (event.agentId === undefined) insights.runningTurn = event.turnId;
+    if (event.agentId === undefined) {
+      insights.runningTurn = event.turnId;
+      insights.runningSince = Date.now();
+    }
     try {
       const main = event.agentId === undefined;
       const [sessionId, configuration, usage] = await Promise.all([
@@ -113,15 +93,19 @@ export const register: Register = on => {
         main ? collectConfiguration($, client) : latestConfiguration,
         main ? $.session.usage().catch(() => null) : null,
       ]);
-      if (main) latestConfiguration = configuration;
+      const transcript = main ? await transcriptTarget($, sessionId) : null;
+      if (main) {
+        latestConfiguration = configuration;
+        collector.setTarget(transcript);
+      }
       activeTurns.set(event.agentId ?? '', {
-        sessionId, turnId: event.turnId, configuration, priorContextTokens: evidenceCount(usage?.context.tokens),
+        sessionId, turnId: event.turnId, configuration, priorContextTokens: evidenceCount(usage?.context.tokens), transcript,
       });
     } catch (error) {
-      $.ui.log(`Insights could not read the conversation identity: ${message(error)}`, { to: 'debug' });
+      $.ui.log(`Insights could not read the conversation identity: ${captureError(error)}`, { to: 'debug' });
     }
     const result = await next(event);
-    if (event.agentId === undefined) await refreshVisibleNow($, insights);
+    if (event.agentId === undefined) await refreshVisible($, insights);
     return result;
   });
 
@@ -135,14 +119,15 @@ export const register: Register = on => {
     const usage = result.usage;
     resultFields = Object.keys(result).sort();
     if (usage) usageFields = Object.keys(usage).sort();
-    await save($, collector, {
+    await collector.save(collectorHost($, insights), {
       kind: 'step',
       turnId: event.turnId,
       agentId: event.agentId ?? null,
       index: event.index,
       requestedModel: event.model,
       reportedModel: usage?.model ?? null,
-      effort: event.effort ?? null,
+      effort: null,
+      observedEffort: event.effort ?? null,
       startedAt,
       endedAt,
       stopReason: result.stopReason,
@@ -161,7 +146,6 @@ export const register: Register = on => {
         serverToolCount: evidenceCount(result.serverToolUses?.length),
       },
     }, turn?.sessionId);
-    await refreshVisibleNow($, insights);
     return result;
   });
 
@@ -174,7 +158,7 @@ export const register: Register = on => {
       outcome = result.deny !== undefined ? 'denied' : result.isError ? 'execution_error' : 'succeeded';
       return result;
     } finally {
-      await save($, collector, {
+      await collector.save(collectorHost($, insights), {
         kind: 'tool',
         turnId: turn?.turnId ?? null,
         agentId: event.agentId ?? null,
@@ -191,7 +175,8 @@ export const register: Register = on => {
     const key = event.agentId ?? '';
     const turn = activeTurns.get(key);
     if (turn?.turnId === event.turnId) activeTurns.delete(key);
-    await save($, collector, {
+    const host = collectorHost($, insights);
+    await collector.save(host, {
       kind: 'turn',
       turnId: event.turnId,
       agentId: event.agentId ?? null,
@@ -199,17 +184,23 @@ export const register: Register = on => {
       durationMs: Math.round(event.durationMs),
       reason: event.reason,
     }, turn?.turnId === event.turnId ? turn.sessionId : undefined);
-    if (insights.runningTurn === event.turnId) insights.runningTurn = null;
-    const result = await next(event);
-    await refreshVisibleNow($, insights);
-    return result;
+    if (insights.runningTurn === event.turnId) {
+      insights.runningTurn = null;
+      insights.runningSince = null;
+    }
+    try {
+      return await next(event);
+    } finally {
+      if (event.agentId === undefined) await collector.boundary(host, turn?.transcript ?? undefined);
+    }
   });
 
   on('command.run', { command: 'cc-insights' }, async ($, event) =>
     openInsights($, insights, event.args.trim()));
 
   on('ui.render', { component: 'Pane', requestId: 'insights-usage' }, async ($, event) =>
-    insightsPane($.ui.resolve(event), insights, action => pressInsights($, insights, action)));
+    insightsPane($.ui.resolve(event), insights, action => pressInsights($, insights, action),
+      { columns: event.props.bodyColumns || event.viewport?.columns, placement: event.props.placement, delivery: status }));
 
   on('ui.close', { id: 'insights-usage' }, async ($, event, next) => {
     const result = await next(event);
@@ -220,7 +211,7 @@ export const register: Register = on => {
 
   on('ui.focus', { component: 'Pane', requestId: 'insights-usage' }, async ($, event, next) => {
     const result = await next(event);
-    await refreshVisibleNow($, insights);
+    await refreshVisible($, insights);
     return result;
   });
 
@@ -234,26 +225,29 @@ export const register: Register = on => {
       await $.ui.open({ id: pane, title: 'Insights data status', focus: true, closeOnEscape: true, rows: 8 });
       return { text: 'Opened Insights data status.' };
     }
-    const { entrypoint, committedObservations, failedWrites, lastWriteError } = collector;
-    const diagnostics = { entrypoint, committedObservations, failedWrites, lastWriteError,
+    const { entrypoint, committedObservations, failedWrites, lastWriteError, pending, pendingGaps, transcript } = status;
+    const diagnostics = { entrypoint, committedObservations, failedWrites, lastWriteError, pending, pendingGaps, transcript,
       resultFields, usageFields, collectorEvents: [...collectorEvents] };
     try {
       const result = await $.process.run(
-        [collector.node, `${$.plugin.root}/helper/main.mts`, 'report', await $.session.id()],
+        [status.node, `${$.plugin.root}/helper/main.mts`, 'report', await $.session.id()],
         { timeoutMs: 2_500 },
       );
       if (result.exitCode !== 0) throw new Error(result.stderr.trim() || 'SQLite helper failed');
       return { text: `${JSON.stringify(diagnostics)}\n${result.stdout.trim()}` };
     } catch (error) {
-      return { text: `${JSON.stringify(diagnostics)}\nSQLite helper unavailable: ${message(error)}` };
+      return { text: `${JSON.stringify(diagnostics)}\nSQLite helper unavailable: ${captureError(error)}` };
     }
   });
 
   on('ui.render', { component: 'Pane', requestId: 'insights-data-status' }, async ($, event) => {
-    const { Text } = $.ui.resolve(event);
-    const status = collector.failedWrites > 0
-      ? `${collector.failedWrites} failed writes. Last error: ${collector.lastWriteError}`
-      : `${collector.committedObservations} observations committed since this mod loaded.`;
-    return <Text>{status}</Text>;
+    const { Box, Text } = $.ui.resolve(event);
+    return <Box flexDirection="column">
+      <Text>{`${status.committedObservations} observations acknowledged · ${status.pending} writes queued`}</Text>
+      {status.pendingGaps > 0 ? <Text>{`${status.pendingGaps} capture gaps awaiting persistence`}</Text> : null}
+      {status.transcript ? <Text>{`Transcript capture ${status.transcript.replaceAll('_', ' ')}`}</Text> : null}
+      {status.lastWriteAt ? <Text>{`Last durable write ${new Date(status.lastWriteAt).toLocaleTimeString()}`}</Text> : null}
+      {status.lastWriteError ? <Text>{status.lastWriteError}</Text> : null}
+    </Box>;
   });
 };

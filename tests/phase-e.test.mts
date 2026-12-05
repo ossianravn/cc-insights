@@ -46,7 +46,7 @@ function configuration(at: number, version: string, effort = 'low'): Configurati
 function step(at: number, output: number, extra: Partial<StepObservation> = {}): StepObservation {
   return {
     kind: 'step', agentId: null, turnId: `turn-${at}`, index: 0, requestedModel: 'sonnet', reportedModel: 'sonnet',
-    effort: 'low', startedAt: at - 5, endedAt: at, stopReason: 'end_turn', proposedTools: [],
+    effort: 'low', effortSource: 'request_boundary', startedAt: at - 5, endedAt: at, stopReason: 'end_turn', proposedTools: [],
     usage: { input: 20, cacheRead: 80, cacheWrite: 0, output, reasoning: null },
     ...extra,
   };

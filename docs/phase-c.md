@@ -12,6 +12,8 @@ The views use observed model, effort, scope, conversation, and time. Imported re
 
 ## Check both surfaces
 
+The totals below record the Phase C check with the original effort resolver. The corrected resolver exposes those earlier hook labels as observations and leaves effective effort unresolved when it lacks verified evidence.
+
 Use the Phase A probe sessions with the Phase B reasoning enrichment. The all-conversations view should show 10 responses, 302,649 processed tokens, 899 output tokens, and 6/10 exact reasoning coverage. Open Fable high effort, then select the second response in the group. Its detail should show 92,870 processed, 129 output, and 57 exact reasoning tokens from matched transcript usage. The newest response in that group has unknown reasoning.
 
 In the Windows terminal, the full pane opened on Now and showed the terminal probe's 7 responses, 28,756 processed tokens, 613 output tokens, 4/7 exact reasoning coverage, and 4,992 current input tokens. Requests showed the all-conversation totals above. The Fable group listed unknown, 57, and 0 as distinct reasoning values. Opening the 57-token response showed its cache breakdown, reasoning source, and successful Read.

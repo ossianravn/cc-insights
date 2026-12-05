@@ -16,6 +16,8 @@ export type StepObservation = {
   requestedModel: string;
   reportedModel: string | null;
   effort: string | number | null;
+  observedEffort?: string | number | null;
+  effortSource?: 'request_boundary';
   startedAt: number;
   endedAt: number;
   stopReason: string | null;

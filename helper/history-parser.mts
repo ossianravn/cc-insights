@@ -2,7 +2,7 @@ import type { TokenUsage } from '../core/observations.ts';
 import { isObject } from './protocol.mts';
 import { metadataText, reportedUsage, transcriptProposals } from './transcript-schema.mts';
 
-export const transcriptParserVersion = 1;
+export const transcriptParserVersion = 2;
 type Scope = 'main' | 'subagent' | 'unknown';
 
 export type HistoryResponse = {
@@ -42,6 +42,13 @@ function recordedEffort(value: unknown): string | number | null {
   const label = metadataText(value);
   if (label === 'auto' || label === 'unset' || label === 'unknown') return null;
   return label;
+}
+
+export function verifiedTranscriptEffort(row: HistoryResponse): boolean {
+  // The headless terminal probe compared this receipt field against the actual outbound effort.
+  return row.clientVersion === '2.1.337' && row.entrypoint === 'sdk-cli' && row.scope === 'main' &&
+    row.reportedModel === 'claude-sonnet-5-5' && row.effort !== null && row.stopReason !== null &&
+    row.providerRequestId !== null;
 }
 
 function response(row: Record<string, unknown>, message: Record<string, unknown>, sessionId: string): HistoryResponse | null {

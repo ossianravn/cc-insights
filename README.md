@@ -1,12 +1,13 @@
 # Claude Code Insights
 
-Claude Code Insights records request usage, effort, and tool outcomes to local SQLite. It groups completed responses by recorded effort and keeps missing usage visible. It collects live data with the pane closed and can import older Claude Code transcripts.
+Claude Code Insights records request usage, effort, and tool outcomes to local SQLite. It groups completed responses by verified effective effort and shows observed inputs and unresolved values separately. It collects live data with the pane closed and can import older Claude Code transcripts.
 
 ## Try the development build
 
 - Install Node.js 24 and make `node` available to the Claude Code engine, or set `CC_INSIGHTS_NODE` to an absolute Node executable path.
-- Run `claude --plugin-dir .` from the repository. Enter `/cc-insights` to open Now or `/cc-insights requests` to open Requests.
-- In the pane, select an effort group to browse its responses. Select a response for its input, cache, output, exact reasoning evidence, and tool outcomes.
+- Run `claude --plugin-dir .` from the repository. Enter `/cc-insights` to open the pane. It starts on Session and remembers your screen and filters.
+- Session shows the latest request, the main turn, conversation totals by scope, and recent requests. Select a request to see input, cache, exact reasoning evidence, and tool outcomes. The capture indicator shows delivery and import status.
+- Trends defaults to the current 14 calendar days and the preceding 14, with one model and verified thinking level on the main thread. Select a thinking level or a chart point to see its contributing requests. Filters also offers an observed-thinking analysis and comparison saving.
 - Run `/insights-probe` for persistence diagnostics. Run `node helper/main.mts report [session-id]` for totals or `node helper/main.mts export [session-id]` for versioned JSONL request records.
 - Run `npm test`, `npm run typecheck`, and `claude plugin validate .` to check the local build.
 
@@ -22,18 +23,16 @@ In Claude Code, `/cc-insights enrich` uses the active conversation's transcript 
 
 ## Explain changes and compare periods
 
-Open `/cc-insights changes` for configuration, resolved model and effort, and cached assignment observations. Open `/cc-insights compare` to compare adjacent periods, narrow to main-thread or subagent work, and open the requests that contribute to each period.
+Open `/cc-insights trends` for date ranges, per-request means, and sample coverage. Use the chart selector to inspect individual requests in sparse histories or buckets in longer histories. Open a change to see its observed evidence and compare the periods around it. `/cc-insights changes` and `/cc-insights requests` still open their histories directly.
 
-The helper can save a comparison and export its exact supporting requests. Use `replay-comparison` to reproduce the exported results without the live ledger. [Comparison definitions and commands](docs/phase-e.md)
+Save the current comparison from Filters. A comparison's request drilldowns use the same cohort, including any selected metric or point. Export selected requests from the drilldown to a JSON file in the ledger's `exports` folder. Use `replay-comparison` to reproduce a saved comparison export without the live ledger. [Comparison definitions and commands](docs/phase-e.md)
 
 ## Import and keep history
 
 Run `node helper/main.mts import <transcript.jsonl-or-directory> [...]` to import selected sources, or `node helper/main.mts import --projects` to scan your Claude Code projects directory. The latter uses `CLAUDE_CONFIG_DIR` when set and otherwise starts at `~/.claude/projects`. For a conversation that ran subagents, include its subagent files or select the project directory.
 
-Run the same import command to pick up appended records. Use `node helper/main.mts import-status` to see incomplete or missing files, archived responses, and the number of sessions where native records already supply the totals. Now and Requests use the same ledger as the CLI.
+Run the same import command to pick up appended records. Use `node helper/main.mts import-status` to see incomplete or missing files, archived responses, and the number of sessions where native records already supply the totals. The pane uses the same ledger as the CLI.
 
-An unrecorded conversation can use its transcript as the source for usage. Run import again after resuming one of those conversations to include new responses. A conversation that already has native records keeps them as its accounting source. To report the full transcript for such a conversation, import it into a separate ledger using `CC_INSIGHTS_DATA_DIR`. [Import rules and verified results](docs/phase-d.md)
+Insights catches up the active conversation using the local transcript path supplied by Claude Code. When a complete source covers already recorded native requests, it can supply the totals for both historical and new work. Capture status shows when catch-up is pending. Run `node helper/main.mts capture-status <session-id>` to inspect the last durable write and any recorded delivery gaps. [Import and recovery rules](docs/phase-d.md)
 
 Ingested history stays in SQLite after Claude Code removes the original logs. Run `node helper/main.mts backup <new-sqlite-file>` for a standalone SQLite snapshot, or use `export` for JSONL response records. To delete the Insights history, close the sessions using the ledger and remove its data directory.
-
-The same ledger supplies the [Now and Requests views](docs/phase-c.md).

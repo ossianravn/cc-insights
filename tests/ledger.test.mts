@@ -13,6 +13,7 @@ function step(index: number, effort: string, usage: TokenUsage | null): StepObse
     requestedModel: 'fixture-model',
     reportedModel: 'fixture-model',
     effort,
+    effortSource: 'request_boundary',
     startedAt: 1_000,
     endedAt: 1_001,
     stopReason: 'end_turn',

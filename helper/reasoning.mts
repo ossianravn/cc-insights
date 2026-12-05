@@ -28,9 +28,15 @@ function readNativeSteps(db: DatabaseSync, sessionId: string) {
   });
 }
 
-function matchedReceipts(db: DatabaseSync, sessionId: string, responses: TranscriptResponse[]) {
-  const fromTranscript = uniqueToolOwners(responses);
-  const fromNative = uniqueToolOwners(readNativeSteps(db, sessionId));
+type NativeStep = ReturnType<typeof readNativeSteps>[number];
+
+function finalUsage({ row }: NativeStep) {
+  return JSON.stringify([row.reported_model, row.stop_reason, row.input_tokens,
+    row.cache_read_tokens, row.cache_write_tokens, row.output_tokens]);
+}
+
+function matchedReceipts(responses: TranscriptResponse[], fromTranscript: ReturnType<typeof uniqueToolOwners<TranscriptResponse>>,
+  fromNative: ReturnType<typeof uniqueToolOwners<NativeStep>>) {
   const matches = [];
   for (const response of responses) {
     if (response.conflicted || response.reasoning === null || !response.providerRequestId ||
@@ -42,9 +48,7 @@ function matchedReceipts(db: DatabaseSync, sessionId: string, responses: Transcr
     const row = step.row;
     if (typeof row.id !== 'number' || row.agent_id !== response.agentId || row.reasoning_tokens !== null) continue;
     if (![...response.tools].every(id => fromTranscript.get(id) === response && fromNative.get(id) === step)) continue;
-    const usage = JSON.stringify([row.reported_model, row.stop_reason, row.input_tokens,
-      row.cache_read_tokens, row.cache_write_tokens, row.output_tokens]);
-    if (!response.finalUsage.has(usage)) continue;
+    if (!response.finalUsage.has(finalUsage(step))) continue;
     matches.push({
       requestId: row.id, messageId: response.messageId,
       providerRequestId: response.providerRequestId, tokens: response.reasoning,
@@ -59,7 +63,10 @@ export async function enrichReasoning(db: DatabaseSync, sessionId: string, paths
   }
   const responses = await readTranscript(sessionId, paths);
   return transaction(db, () => {
-    const matches = matchedReceipts(db, sessionId, responses);
+    const steps = readNativeSteps(db, sessionId);
+    const fromTranscript = uniqueToolOwners(responses);
+    const fromNative = uniqueToolOwners(steps);
+    const matches = matchedReceipts(responses, fromTranscript, fromNative);
     const findEvidence = db.prepare('SELECT * FROM request_reasoning WHERE request_id = ?');
     const findOwner = db.prepare(`
       SELECT request_id FROM request_reasoning WHERE transcript_message_id = ? AND provider_request_id = ?
@@ -68,19 +75,44 @@ export async function enrichReasoning(db: DatabaseSync, sessionId: string, paths
       INSERT INTO request_reasoning (request_id, transcript_message_id, provider_request_id, tokens)
       VALUES (?, ?, ?, ?)
     `);
-    const flag = db.prepare('UPDATE request_reasoning SET conflicted = 1 WHERE request_id = ?');
+    const flag = db.prepare('UPDATE request_reasoning SET conflicted = 1 WHERE request_id = ? AND conflicted = 0');
+    const recordConflict = db.prepare(`
+      INSERT INTO reasoning_conflict_receipts (request_id, receipt) VALUES (?, ?) ON CONFLICT DO NOTHING
+    `);
     let added = 0;
     let unchanged = 0;
     let conflicts = 0;
+    const byMessage = new Map(responses.map(receipt => [receipt.messageId, receipt]));
+    for (const step of steps) {
+      if (typeof step.row.id !== 'number') continue;
+      const current = findEvidence.get(step.row.id);
+      if (!current || typeof current.transcript_message_id !== 'string') continue;
+      const receipt = byMessage.get(current.transcript_message_id);
+      const overlaps = [...step.tools].map(id => fromTranscript.get(id));
+      const ambiguous = [...step.tools].some(id => fromNative.get(id) === null) ||
+        overlaps.some(owner => owner === null || (owner !== undefined && owner.messageId !== current.transcript_message_id));
+      const contradicts = receipt && (receipt.conflicted ||
+        (receipt.providerRequestId !== null && receipt.providerRequestId !== current.provider_request_id) ||
+        [...receipt.reportedReasoning].some(tokens => tokens !== current.tokens) ||
+        (receipt.finalUsage.size > 0 && !receipt.finalUsage.has(finalUsage(step))));
+      if (!ambiguous && !contradicts) continue;
+      recordConflict.run(step.row.id, JSON.stringify({
+        messageId: receipt?.messageId ?? current.transcript_message_id,
+        providerRequestId: receipt?.providerRequestId ?? null,
+        counts: [...(receipt?.reportedReasoning ?? [])].sort((a, b) => a - b),
+        ambiguous,
+      }));
+      conflicts += Number(flag.run(step.row.id).changes);
+    }
     for (const { requestId, messageId, providerRequestId, tokens } of matches) {
       const current = findEvidence.get(requestId);
       if (current) {
         if (current.conflicted === 0 && current.transcript_message_id === messageId &&
             current.provider_request_id === providerRequestId && current.tokens === tokens) {
           unchanged += 1;
-        } else {
-          flag.run(requestId);
-          conflicts += 1;
+        } else if (current.conflicted === 0) {
+          recordConflict.run(requestId, JSON.stringify({ messageId, providerRequestId, counts: [tokens] }));
+          conflicts += Number(flag.run(requestId).changes);
         }
       } else if (findOwner.get(messageId, providerRequestId)) {
         conflicts += 1;

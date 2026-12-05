@@ -60,8 +60,8 @@ function batch(sessionId: string, output: number): AppendBatch {
   return {
     version: 1, sessionId, entrypoint: 'terminal',
     observations: [{
-      kind: 'step', turnId: 'turn', index: 0, agentId: null, requestedModel: 'sonnet', reportedModel: 'sonnet',
-      effort: 'low', startedAt: 100, endedAt: 200, stopReason: 'end_turn', proposedTools: [],
+      kind: 'step', turnId: 'turn', index: 0, agentId: null, requestedModel: 'sonnet', reportedModel: 'claude-sonnet-5-5',
+      effort: 'low', effortSource: 'request_boundary', startedAt: 100, endedAt: 200, stopReason: 'end_turn', proposedTools: [],
       usage: { input: 20, cacheRead: 0, cacheWrite: 5, output, reasoning: null },
     }],
   };
@@ -69,16 +69,16 @@ function batch(sessionId: string, output: number): AppendBatch {
 
 function assistant({
   id, sessionId = 'original', owner, output = 200, stop = 'end_turn', reasoning,
-  effort = 'high', content = [], agentId,
+  effort = 'high', content = [], agentId, timestamp = '2026-12-05T12:00:00Z',
 }: {
   id: string; sessionId?: string; owner?: string; output?: number; stop?: string | null;
-  reasoning?: number; effort?: string | null; content?: object[]; agentId?: string;
+  reasoning?: number; effort?: string | null; content?: object[]; agentId?: string; timestamp?: string;
 }): string {
   return JSON.stringify({
     type: 'assistant', sessionId, requestSessionId: owner, requestId: `provider-${id}`, uuid: `row-${id}`,
-    isSidechain: Boolean(agentId), agentId, effort, version: '2.1.337', cwd: 'fixture-project',
-    timestamp: '2026-12-05T12:00:00Z',
-    message: { id, model: 'sonnet', stop_reason: stop, content, usage: {
+    isSidechain: Boolean(agentId), agentId, effort, version: '2.1.337', entrypoint: 'sdk-cli', cwd: 'fixture-project',
+    timestamp,
+    message: { id, model: 'claude-sonnet-5-5', stop_reason: stop, content, usage: {
       input_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 5, output_tokens: output,
       output_tokens_details: reasoning === undefined ? undefined : { thinking_tokens: reasoning },
     } },
@@ -236,7 +236,7 @@ test('imported response details show exact usage and every linked tool outcome',
   assert.equal(now.turn, null);
   assert.deepEqual([now.summary.requests, now.summary.exact_reasoning, now.summary.known_reasoning], [2, 2, 15]);
   assert.equal(now.latest.step_index, null);
-  assert.equal(now.latest.effort_state, 'transcript_observed');
+  assert.equal(now.latest.effort_state, 'transcript_verified');
   const detail = work.json<ViewReply>(['view'], { view: 'detail', id: now.latest.id });
   assert.ok(detail.view === 'detail' && detail.row);
   assert.deepEqual([detail.row.project_path, detail.row.client_version, detail.row.reasoning_source],
@@ -247,4 +247,119 @@ test('imported response details show exact usage and every linked tool outcome',
   ];
   assert.deepEqual(detail.tools, outcomes);
   assert.deepEqual(work.json<ReturnType<typeof report>>(['report', 'original']).tools, outcomes);
+});
+
+test('importing a complete transcript retains both the old and live requests', t => {
+  const work = workspace(t);
+  const path = work.path('resumed.jsonl');
+  work.json(['append'], batch('resumed', 200));
+  writeFileSync(path, assistant({ id: 'old', sessionId: 'resumed', output: 100 }) +
+    assistant({ id: 'new', sessionId: 'resumed', output: 200 }));
+  work.importFiles(path);
+  assert.deepEqual([work.totals('resumed').requests, work.totals('resumed').output_tokens], [2, 300]);
+  work.importFiles(path);
+  assert.deepEqual([work.totals('resumed').requests, work.totals('resumed').output_tokens], [2, 300]);
+});
+
+test('capture catches up an imported conversation after the transcript writer resumes', t => {
+  const work = workspace(t);
+  const path = work.path('resumed.jsonl');
+  const transcript = { sessionId: 'resumed', path };
+  writeFileSync(path, assistant({ id: 'old', sessionId: 'resumed', output: 100 }));
+  work.importFiles(path);
+  const capture = (batches: AppendBatch[]) =>
+    work.json<{ transcript: string }>(['capture'], { batches, gaps: [], transcript });
+  assert.equal(capture([batch('resumed', 200)]).transcript, 'pending');
+  assert.deepEqual([work.totals('resumed').requests, work.totals('resumed').output_tokens], [1, 100]);
+  const pending = work.json<{ transcript_status: string; missing_native: number; last_write_at: number }>(
+    ['capture-status', 'resumed']);
+  assert.equal(pending.transcript_status, 'pending');
+  assert.equal(pending.missing_native, 1);
+  assert.ok(pending.last_write_at > 0);
+
+  appendFileSync(path, assistant({ id: 'new', sessionId: 'resumed', output: 200 }));
+  assert.equal(capture([]).transcript, 'caught_up');
+  assert.equal(capture([batch('resumed', 200)]).transcript, 'caught_up');
+  assert.deepEqual([work.totals('resumed').requests, work.totals('resumed').output_tokens], [2, 300]);
+
+  appendFileSync(path, assistant({ id: 'recovered-after-restart', sessionId: 'resumed', output: 50 }));
+  assert.equal(capture([]).transcript, 'caught_up');
+  assert.deepEqual([work.totals('resumed').requests, work.totals('resumed').output_tokens], [3, 350]);
+});
+
+test('an older receipt with the same usage cannot satisfy a newer live request', t => {
+  const work = workspace(t);
+  const path = work.path('resumed.jsonl');
+  const transcript = { sessionId: 'resumed', path };
+  writeFileSync(path, assistant({ id: 'old', sessionId: 'resumed', output: 100 }));
+  work.importFiles(path);
+  const live = batch('resumed', 100);
+  const [step] = live.observations;
+  assert.ok(step?.kind === 'step');
+  const startedAt = Date.parse('2026-12-05T12:01:00Z');
+  const capture = (batches: AppendBatch[]) =>
+    work.json<{ transcript: string }>(['capture'], { batches, gaps: [], transcript });
+  assert.equal(capture([{ ...live, observations: [{ ...step, startedAt, endedAt: startedAt + 1 }] }]).transcript, 'pending');
+  appendFileSync(path, assistant({ id: 'new', sessionId: 'resumed', output: 100, timestamp: '2026-12-05T12:01:01Z' }));
+  assert.equal(capture([]).transcript, 'caught_up');
+  assert.deepEqual([work.totals('resumed').requests, work.totals('resumed').output_tokens], [2, 200]);
+});
+
+test('an actual busy ledger can retry a capture without duplicating acknowledged work', async t => {
+  const work = workspace(t);
+  const blocker = openLedger(work.database);
+  const job = { batches: [batch('busy', 200)], gaps: [], transcript: null };
+  try {
+    blocker.exec('BEGIN IMMEDIATE');
+    await assert.rejects(work.concurrent(['capture'], job), /database is locked|database is busy/i);
+    blocker.exec('ROLLBACK');
+    work.json(['capture'], job);
+    work.json(['capture'], job);
+    assert.deepEqual([work.totals('busy').requests, work.totals('busy').output_tokens], [1, 200]);
+  } finally { blocker.close(); }
+});
+
+test('the effort group and drilldown pool equally resolved requests with different sources', t => {
+  const work = workspace(t);
+  const archive = work.path('archive.jsonl');
+  const native = batch('live', 100);
+  const [step] = native.observations;
+  assert.ok(step?.kind === 'step');
+  work.json(['append'], { ...native, observations: [{ ...step, effort: 'high' }] });
+  writeFileSync(archive, assistant({ id: 'historical', sessionId: 'archive', output: 500 }));
+  work.importFiles(archive);
+  const filters = { sessionId: null, since: null, scope: null };
+  const groups = work.json<ViewReply>(['view'], { view: 'groups', filters, page: 0 });
+  assert.ok(groups.view === 'groups');
+  assert.equal(groups.groups.length, 1);
+  const [group] = groups.groups;
+  assert.equal(group?.requests, 2);
+  assert.equal(group?.output_tokens, 600);
+  assert.deepEqual(new Set(group?.effort_sources.map(source => source.state)),
+    new Set(['transcript_verified', 'request_boundary']));
+  const list = work.json<ViewReply>(['view'], { view: 'requests', filters, group, page: 0 });
+  assert.ok(list.view === 'requests');
+  assert.equal(list.total, group?.requests);
+  assert.deepEqual(list.rows.map(row => row.output_tokens), [500, 100]);
+});
+
+test('copied fork results remain linked to the original response and conflicts remain visible', t => {
+  const work = workspace(t);
+  const fork = work.path('fork.jsonl');
+  const original = work.path('original.jsonl');
+  const proposal = { type: 'tool_use', id: 'read-1', name: 'Read' };
+  const outcome = (sessionId: string, isError: boolean) => JSON.stringify({
+    type: 'user', sessionId, message: { content: [{ type: 'tool_result', tool_use_id: proposal.id, is_error: isError }] },
+  }) + '\n';
+  writeFileSync(fork, assistant({ id: 'original-1', sessionId: 'fork', owner: 'original', stop: 'tool_use', content: [proposal] }) +
+    outcome('fork', true));
+  work.importFiles(fork);
+  const latest = work.json<ViewReply>(['view'], { view: 'now', sessionId: 'original', turnId: null });
+  assert.ok(latest.view === 'now' && latest.latest);
+  const detail = () => work.json<Extract<ViewReply, { view: 'detail' }>>(['request', String(latest.latest?.id)]);
+  assert.deepEqual(detail().tools, [{ name: 'Read', outcome: 'reported_error', count: 1 }]);
+  assert.equal(work.totals('fork').requests, 0);
+  writeFileSync(original, assistant({ id: 'original-1', stop: 'tool_use', content: [proposal] }) + outcome('original', false));
+  work.importFiles(original);
+  assert.deepEqual(detail().tools, [{ name: 'Read', outcome: 'conflict', count: 1 }]);
 });

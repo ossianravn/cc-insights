@@ -53,6 +53,10 @@ function list<T>(value: unknown, parse: (item: unknown) => T, limit: number): T[
   return value.map(parse);
 }
 
+function effort(value: unknown) {
+  return typeof value === 'number' ? integer(value) : nullable(value, text);
+}
+
 function oneOf<T extends string>(value: unknown, choices: readonly T[]): T {
   const match = choices.find(choice => choice === value);
   if (match === undefined) throw new Error('Unsupported observation outcome.');
@@ -78,7 +82,9 @@ function observation(value: unknown): Observation {
         index: integer(row.index),
         requestedModel: text(row.requestedModel),
         reportedModel: nullable(row.reportedModel, text),
-        effort: typeof row.effort === 'number' ? integer(row.effort) : nullable(row.effort, text),
+        effort: effort(row.effort),
+        observedEffort: row.observedEffort === undefined ? undefined : effort(row.observedEffort),
+        effortSource: row.effortSource === undefined ? undefined : oneOf(row.effortSource, ['request_boundary'] as const),
         startedAt: integer(row.startedAt),
         stopReason: nullable(row.stopReason, text),
         usage: nullable(row.usage, parseTokenUsage),

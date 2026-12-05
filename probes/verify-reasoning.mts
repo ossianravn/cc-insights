@@ -25,7 +25,7 @@ for (const receipt of receipts) {
   byLoop.set(receipt.agentId, loop);
 }
 
-function stableTotals(row: Record<string, SQLOutputValue>) {
+function stableTotals(row: Partial<Record<'model' | 'effort' | 'scope' | 'requests' | 'processed_tokens' | 'output_tokens', SQLOutputValue>>) {
   return {
     model: row.model, effort: row.effort, scope: row.scope,
     requests: row.requests, processed_tokens: row.processed_tokens, output_tokens: row.output_tokens,
@@ -35,15 +35,16 @@ function stableTotals(row: Record<string, SQLOutputValue>) {
 const before = new DatabaseSync(baselinePath, { readOnly: true });
 const after = new DatabaseSync(databasePath(), { readOnly: true });
 try {
-  const expected = before.prepare(`
-    SELECT COALESCE(reported_model, requested_model) AS model, effort,
+  const nativeTotalsSql = `
+    SELECT COALESCE(reported_model, requested_model) AS model,
            CASE WHEN agent_id IS NULL THEN 'main' ELSE 'subagent' END AS scope,
            COUNT(*) AS requests, SUM(processed_tokens) AS processed_tokens, SUM(output_tokens) AS output_tokens
-    FROM requests WHERE session_id = ? GROUP BY model, effort, scope ORDER BY model, effort, scope
-  `).all(sessionId);
+    FROM requests WHERE session_id = ? GROUP BY model, scope ORDER BY model, scope
+  `;
+  const expected = before.prepare(nativeTotalsSql).all(sessionId);
   assert.ok(expected.length, 'The pre-migration ledger must contain the selected probe.');
   const result = report(after, sessionId);
-  assert.deepEqual(result.effort.map(stableTotals), expected.map(stableTotals));
+  assert.deepEqual(after.prepare(nativeTotalsSql).all(sessionId), expected);
 
   const rows = after.prepare(`
     SELECT agent_id, COUNT(*) AS requests, SUM(processed_tokens) AS processed, SUM(output_tokens) AS output

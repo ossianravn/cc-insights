@@ -1,9 +1,18 @@
 import type { EngineInterface } from 'claude-code';
 import { evidenceCount, evidenceObject } from '../core/evidence';
 import { parseViewReply } from '../core/views';
-import { navigate, viewQuery, type PaneState } from './pane-state';
+import { navigate, preferences, restorePreferences, viewQuery, type PaneState } from './pane-state';
 
 const paneId = 'insights-usage';
+const preferencesKey = 'insights.preferences.v1';
+
+export async function readPanePreferences($: EngineInterface, state: PaneState) {
+  try {
+    restorePreferences(state, await $.store.get(preferencesKey));
+  } catch {
+    $.ui.log('Insights could not read pane preferences.', { to: 'debug' });
+  }
+}
 
 async function loadView($: EngineInterface, state: PaneState, showLoading: boolean) {
   const revision = ++state.revision;
@@ -24,7 +33,10 @@ async function loadView($: EngineInterface, state: PaneState, showLoading: boole
     const reply = parseViewReply(JSON.parse(result.stdout));
     if (reply.view !== query.view) throw new Error('The SQLite helper returned a different view.');
     state.presentation = { status: 'ready', reply };
-    state.context = typeof context?.tokens === 'number' ? { tokens: context.tokens, window: context.window } : null;
+    state.latest = { reply, at: Date.now() };
+    if (reply.view === 'now') {
+      state.context = typeof context?.tokens === 'number' ? { tokens: context.tokens, window: context.window } : null;
+    }
   } catch (error) {
     if (revision !== state.revision) return;
     const message = error instanceof Error ? error.message.slice(0, 160) : 'Unknown helper error.';
@@ -33,11 +45,15 @@ async function loadView($: EngineInterface, state: PaneState, showLoading: boole
   $.ui.invalidate('ui.render');
 }
 
-export async function refreshVisibleNow($: EngineInterface, state: PaneState) {
-  if (!state.shown || state.location.view !== 'now') return;
+function followsCapture(state: PaneState) {
+  return state.shown && (state.location.view === 'now' || state.location.view === 'compare');
+}
+
+export async function refreshVisible($: EngineInterface, state: PaneState) {
+  if (!followsCapture(state) || state.presentation.status === 'loading') return;
   try {
     const panes = await $.ui.panes();
-    if (state.shown && state.location.view === 'now' && panes.some(pane => pane.id === paneId && pane.isShown)) {
+    if (followsCapture(state) && panes.some(pane => pane.id === paneId && pane.isShown)) {
       await loadView($, state, false);
     }
   } catch (error) {
@@ -47,7 +63,41 @@ export async function refreshVisibleNow($: EngineInterface, state: PaneState) {
 }
 
 export async function pressInsights($: EngineInterface, state: PaneState, action: string) {
-  if (navigate(state, action)) await loadView($, state, true);
+  if (action === 'save-comparison' || action === 'export-requests') {
+    const ready = state.presentation;
+    if (ready.status !== 'ready' || ready.reply.view !== state.location.view) return;
+    const name = `Compare ${new Date().toISOString()}`;
+    try {
+      if (action === 'save-comparison' && ready.reply.view === 'compare') {
+        const result = await $.process.run([state.node, `${$.plugin.root}/helper/main.mts`, 'save-comparison', name, '-', ready.reply.fingerprint],
+          { stdin: JSON.stringify(ready.reply.definition), timeoutMs: 4_000 });
+        if (result.exitCode !== 0) throw new Error(result.stderr.trim() || 'The comparison could not be saved.');
+        state.notice = `Saved ${name}`;
+      } else if (action === 'export-requests' && ready.reply.view === 'requests') {
+        const query = viewQuery(state, await $.session.id());
+        if (query.view !== 'requests') return;
+        const result = await $.process.run([state.node, `${$.plugin.root}/helper/main.mts`, 'export-selection'],
+          { stdin: JSON.stringify({ ...query, fingerprint: ready.reply.fingerprint ?? undefined }), timeoutMs: 8_000 });
+        if (result.exitCode !== 0) throw new Error(result.stderr.trim() || 'The requests could not be exported.');
+        const exported = evidenceObject(JSON.parse(result.stdout));
+        if (typeof exported?.path !== 'string') throw new Error('The helper did not return an export path.');
+        state.notice = `Exported ${exported.requests} requests to ${exported.path}`;
+      }
+    } catch (error) {
+      state.notice = error instanceof Error ? error.message.slice(0, 180) : 'Could not save your selection.';
+    }
+    $.ui.invalidate('ui.render');
+    return;
+  }
+  const before = JSON.stringify(preferences(state));
+  const shouldLoad = navigate(state, action);
+  const after = preferences(state);
+  if (before !== JSON.stringify(after)) {
+    try { await $.store.set(preferencesKey, after); }
+    catch { $.ui.log('Insights could not save pane preferences.', { to: 'debug' }); }
+  }
+  if (shouldLoad) await loadView($, state, true);
+  else $.ui.invalidate('ui.render');
 }
 
 async function enrichActiveSession($: EngineInterface, state: PaneState) {
@@ -73,13 +123,24 @@ async function enrichActiveSession($: EngineInterface, state: PaneState) {
 
 export async function openInsights($: EngineInterface, state: PaneState, args: string) {
   switch (args) {
-    case '':
-    case 'now': state.location = { view: 'now' }; break;
+    case '': state.location = { view: state.screen }; break;
+    case 'session':
+    case 'now': state.location = { view: 'now' }; state.screen = 'now'; break;
     case 'requests': state.location = { view: 'groups', page: 0 }; break;
-    case 'compare': state.location = { view: 'compare' }; break;
+    case 'trends':
+    case 'compare':
+      state.location = { view: 'compare' };
+      state.screen = 'compare';
+      break;
     case 'changes': state.location = { view: 'changes', page: 0 }; break;
     case 'enrich': return enrichActiveSession($, state);
-    default: return { text: 'Use /cc-insights with now, requests, compare, changes, or enrich.' };
+    default: return { text: 'Use /cc-insights with session, trends, requests, changes, or enrich.' };
+  }
+  state.drawer = null;
+  state.notice = null;
+  if (args === 'session' || args === 'now' || args === 'trends' || args === 'compare') {
+    try { await $.store.set(preferencesKey, preferences(state)); }
+    catch { $.ui.log('Insights could not save pane preferences.', { to: 'debug' }); }
   }
   await loadView($, state, true);
   const opened = await $.ui.open({

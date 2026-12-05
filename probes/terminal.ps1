@@ -18,7 +18,10 @@ Push-Location -LiteralPath $probeRoot
 try {
   $probeStatus = & claude @common --no-session-persistence -p '/insights-probe'
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-  if (($probeStatus -join "`n") -notmatch '"totals"') { throw 'Insights did not load or reach SQLite.' }
+  $probeText = $probeStatus -join "`n"
+  if ($probeText -notmatch '"totals"' -or $probeText -notmatch '"committedObservations":\s*[1-9][0-9]*') {
+    throw 'Insights did not load and acknowledge the collector startup write.'
+  }
   Write-Output "Probe session: $sessionId"
   & claude @common --session-id $sessionId --name 'Insights terminal probe' --effort low -p 'Use Read on probes/does-not-exist.txt, which is intentionally missing. After receiving the tool result, use Read on probes/fixture.txt. Then use one foreground Agent to independently read probes/fixture.txt and verify the marker. Only after these steps, answer with the marker.'
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
