@@ -1,3 +1,5 @@
+import type { ConfigurationSample, StepDiagnostics } from './evidence.ts';
+
 export type TokenUsage = {
   input: number | null;
   cacheRead: number | null;
@@ -19,6 +21,7 @@ export type StepObservation = {
   stopReason: string | null;
   usage: TokenUsage | null;
   proposedTools: string[];
+  diagnostics?: StepDiagnostics;
 };
 
 export type TurnObservation = {
@@ -41,7 +44,12 @@ export type ToolObservation = {
   endedAt: number;
 };
 
-export type Observation = StepObservation | TurnObservation | ToolObservation;
+export type ConfigurationObservation = {
+  kind: 'configuration';
+  sample: ConfigurationSample;
+};
+
+export type Observation = StepObservation | TurnObservation | ToolObservation | ConfigurationObservation;
 export type AppendBatch = {
   version: 1;
   sessionId: string;

@@ -16,6 +16,10 @@ export function requestFilter(filters: RequestFilters, group: GroupKey | null = 
     clauses.push('ended_at >= ?');
     values.push(filters.since);
   }
+  if (filters.until != null) {
+    clauses.push('ended_at < ?');
+    values.push(filters.until);
+  }
   if (filters.scope !== null) {
     clauses.push(`(${requestScope}) = ?`);
     values.push(filters.scope);

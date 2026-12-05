@@ -1,4 +1,5 @@
 import type { AppendBatch, Observation, TokenUsage } from '../core/observations.ts';
+import { parseConfiguration, parseStepDiagnostics } from '../core/evidence.ts';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -60,6 +61,11 @@ function oneOf<T extends string>(value: unknown, choices: readonly T[]): T {
 
 function observation(value: unknown): Observation {
   const row = object(value);
+  if (row.kind === 'configuration') {
+    const sample = parseConfiguration(row.sample);
+    if (!sample) throw new Error('Expected a timestamped configuration observation.');
+    return { kind: row.kind, sample };
+  }
   const agentId = nullable(row.agentId, text);
   const endedAt = integer(row.endedAt);
   switch (row.kind) {
@@ -77,6 +83,7 @@ function observation(value: unknown): Observation {
         stopReason: nullable(row.stopReason, text),
         usage: nullable(row.usage, parseTokenUsage),
         proposedTools: list(row.proposedTools, text, 256),
+        diagnostics: parseStepDiagnostics(row.diagnostics),
       };
     case 'turn':
       return {

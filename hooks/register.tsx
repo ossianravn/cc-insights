@@ -5,6 +5,8 @@ import type {
   TurnStepResult,
 } from 'claude-code';
 import type { AppendBatch, Observation, ToolObservation } from '../core/observations';
+import { evidenceCount, evidenceText, type ConfigurationSample } from '../core/evidence';
+import { collectConfiguration } from './configuration';
 import { insightsPane } from './pane';
 import { newPaneState } from './pane-state';
 import { openInsights, pressInsights, refreshVisibleNow } from './view-runtime';
@@ -69,22 +71,30 @@ async function save($: EngineInterface, collector: Collector, observation: Obser
 
 export const register: Register = on => {
   const insights = newPaneState();
-  const activeTurns = new Map<string, { sessionId: string; turnId: string }>();
+  const activeTurns = new Map<string, {
+    sessionId: string; turnId: string; configuration: ConfigurationSample | null; priorContextTokens: number | null;
+  }>();
   const collectorEvents = new Set<string>();
   const collector: Collector = {
     entrypoint: null, node: 'node', failedWrites: 0, committedObservations: 0, lastWriteError: null,
   };
   let resultFields: string[] = [];
   let usageFields: string[] = [];
+  let latestConfiguration: ConfigurationSample | null = null;
+  let client = { clientVersion: null as string | null, builtAt: null as string | null };
 
   on('session.start', async ($, event, next) => {
     collector.entrypoint = await $.env.get('CLAUDE_CODE_ENTRYPOINT').catch(() => undefined) ?? event.surface;
     collector.node = await $.env.get('CC_INSIGHTS_NODE').catch(() => undefined) || 'node';
     insights.node = collector.node;
     insights.terminal = event.surface === 'terminal';
+    const version = await $.session.version().catch(() => null);
+    client = { clientVersion: evidenceText(version?.version), builtAt: evidenceText(version?.builtAt) };
+    latestConfiguration = await collectConfiguration($, client);
+    await save($, collector, { kind: 'configuration', sample: latestConfiguration });
     await $.command.register({
       name: 'cc-insights', description: 'Open recorded token usage and response history',
-      argumentHint: '[now | requests]', immediate: true,
+      argumentHint: '[now | requests | compare | changes | enrich]', immediate: true,
     });
     await $.command.register({
       name: command,
@@ -97,8 +107,16 @@ export const register: Register = on => {
   on('turn.start', async ($, event, next) => {
     if (event.agentId === undefined) insights.runningTurn = event.turnId;
     try {
-      const sessionId = await $.session.id();
-      activeTurns.set(event.agentId ?? '', { sessionId, turnId: event.turnId });
+      const main = event.agentId === undefined;
+      const [sessionId, configuration, usage] = await Promise.all([
+        $.session.id(),
+        main ? collectConfiguration($, client) : latestConfiguration,
+        main ? $.session.usage().catch(() => null) : null,
+      ]);
+      if (main) latestConfiguration = configuration;
+      activeTurns.set(event.agentId ?? '', {
+        sessionId, turnId: event.turnId, configuration, priorContextTokens: evidenceCount(usage?.context.tokens),
+      });
     } catch (error) {
       $.ui.log(`Insights could not read the conversation identity: ${message(error)}`, { to: 'debug' });
     }
@@ -109,7 +127,8 @@ export const register: Register = on => {
 
   on('turn.step', async function* ($, event, next) {
     const startedAt = Date.now();
-    const turn = activeTurns.get(event.agentId ?? '');
+    const active = activeTurns.get(event.agentId ?? '');
+    const turn = active?.turnId === event.turnId ? active : null;
     const proposedTools: string[] = [];
     const result = yield* observeProposals(next(event), proposedTools);
     const endedAt = Date.now();
@@ -135,7 +154,13 @@ export const register: Register = on => {
         reasoning: null,
       },
       proposedTools,
-    }, turn?.turnId === event.turnId ? turn.sessionId : undefined);
+      diagnostics: {
+        configuration: turn?.configuration ?? null,
+        priorContextTokens: turn?.priorContextTokens ?? null,
+        messageCount: evidenceCount(event.messageCount),
+        serverToolCount: evidenceCount(result.serverToolUses?.length),
+      },
+    }, turn?.sessionId);
     await refreshVisibleNow($, insights);
     return result;
   });

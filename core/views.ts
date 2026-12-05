@@ -1,12 +1,17 @@
+import { parseComparisonDefinition, type ComparisonDefinition } from './comparisons.ts';
+import { configuredSettings, evidenceObject } from './evidence.ts';
+
 export type Scope = 'main' | 'subagent' | 'unknown';
 export type Effort = string | number | null;
-export type RequestFilters = { sessionId: string | null; since: number | null; scope: Scope | null };
+export type RequestFilters = { sessionId: string | null; since: number | null; until?: number | null; scope: Scope | null };
 export type GroupKey = { model: string; effort: Effort; scope: Scope };
 export type ViewQuery =
   | { view: 'now'; sessionId: string; turnId: string | null }
   | { view: 'groups'; filters: RequestFilters; page: number }
   | { view: 'requests'; filters: RequestFilters; group: GroupKey | null; page: number }
-  | { view: 'detail'; id: number };
+  | { view: 'detail'; id: number }
+  | { view: 'compare'; definition: ComparisonDefinition }
+  | { view: 'changes'; sessionId: string | null; page: number };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -68,6 +73,7 @@ function filters(value: unknown): RequestFilters {
   return {
     sessionId: nullable(row.sessionId, text),
     since: nullable(row.since, count),
+    until: row.until === undefined ? null : nullable(row.until, count),
     scope: nullable(row.scope, scope),
   };
 }
@@ -83,6 +89,10 @@ export function parseViewQuery(value: unknown): ViewQuery {
       return { view: row.view, filters: filters(row.filters), group: nullable(row.group, group), page: count(row.page) };
     case 'detail':
       return { view: row.view, id: count(row.id) };
+    case 'compare':
+      return { view: row.view, definition: parseComparisonDefinition(row.definition) };
+    case 'changes':
+      return { view: row.view, sessionId: nullable(row.sessionId, text), page: count(row.page) };
     default:
       throw new Error('Unknown Insights view.');
   }
@@ -149,6 +159,50 @@ function parsePage(row: Record<string, unknown>) {
   return { page: count(row.page), pages: count(row.pages), total: count(row.total) };
 }
 
+function assignment(value: unknown) {
+  const row = record(value);
+  return {
+    marker: nullable(row.marker, text), source: text(row.source), state: text(row.state),
+    match: nullable(row.match, text), association: nullable(row.association, text),
+    observedAt: count(row.observedAt), cacheAt: nullable(row.cacheAt, count), ageMs: nullable(row.ageMs, count),
+  };
+}
+
+function diagnostics(value: unknown) {
+  const row = record(value);
+  const settings = evidenceObject(row.settings);
+  return {
+    requestedModel: nullable(row.requestedModel, text), reportedModel: nullable(row.reportedModel, text),
+    messageId: nullable(row.messageId, text), providerRequestId: nullable(row.providerRequestId, text),
+    configurationObservedAt: nullable(row.configurationObservedAt, count), builtAt: nullable(row.builtAt, text),
+    entrypoint: nullable(row.entrypoint, text),
+    settings: settings && configuredSettings(settings.state === 'observed'
+      ? { ...settings, effortLevel: settings.effort, alwaysThinkingEnabled: settings.thinkingEnabled } : null),
+    toolCount: nullable(row.toolCount, count), toolFingerprint: nullable(row.toolFingerprint, text),
+    messageCount: nullable(row.messageCount, count), priorContextTokens: nullable(row.priorContextTokens, count),
+    serverToolCount: nullable(row.serverToolCount, count), assignment: nullable(row.assignment, assignment),
+  };
+}
+
+function comparisonTotals(value: unknown) {
+  const row = record(value);
+  return { ...totals(row), turns: count(row.turns), sessions: count(row.sessions),
+    mean_processed: nullable(row.mean_processed, measure), mean_output: nullable(row.mean_output, measure) };
+}
+
+function comparisonPair(value: unknown) {
+  const row = record(value);
+  return { baseline: comparisonTotals(row.baseline), current: comparisonTotals(row.current) };
+}
+
+function changeEvent(value: unknown) {
+  const row = record(value);
+  const kind = row.kind;
+  if (kind !== 'configuration' && kind !== 'assignment' && kind !== 'request') throw new Error('Unknown change type.');
+  return { id: count(row.id), sessionId: text(row.sessionId), observedAt: count(row.observedAt), kind,
+    details: record(row.details) };
+}
+
 export function parseViewReply(value: unknown) {
   const row = record(value);
   if (row.version !== 1) throw new Error('Unsupported Insights view protocol.');
@@ -158,13 +212,23 @@ export function parseViewReply(value: unknown) {
         throw new Error('Unknown Insights accounting source.');
       }
       return { view: row.view, summary: totals(row.summary), turn: nullable(row.turn, totals),
-        latest: nullable(row.latest, request), tools: list(row.tools, tool), accounting: row.accounting };
+        latest: nullable(row.latest, request), tools: list(row.tools, tool), accounting: row.accounting,
+        assignment: nullable(row.assignment, assignment) };
     case 'groups':
       return { view: row.view, ...parsePage(row), summary: totals(row.summary), groups: list(row.groups, groupStats) };
     case 'requests':
       return { view: row.view, ...parsePage(row), rows: list(row.rows, request) };
     case 'detail':
-      return { view: row.view, row: nullable(row.row, request), tools: list(row.tools, tool) };
+      return { view: row.view, row: nullable(row.row, request), tools: list(row.tools, tool),
+        diagnostics: nullable(row.diagnostics, diagnostics) };
+    case 'compare': {
+      const summary = record(row.summary);
+      return { view: row.view, definition: parseComparisonDefinition(row.definition),
+        summary: { observed: comparisonPair(summary.observed), comparable: comparisonPair(summary.comparable) } };
+    }
+    case 'changes':
+      if (typeof row.hasMore !== 'boolean') throw new Error('Invalid timeline page.');
+      return { view: row.view, page: count(row.page), hasMore: row.hasMore, entries: list(row.entries, changeEvent) };
     default:
       throw new Error('Unknown Insights view reply.');
   }

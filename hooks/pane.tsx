@@ -1,4 +1,5 @@
 import type { EngineInterface } from 'claude-code';
+import { evidenceCount, evidenceObject, evidenceText } from '../core/evidence';
 import type { Effort, RequestRow, ViewReply, ViewTotals } from '../core/views';
 import type { PaneState } from './pane-state';
 
@@ -7,6 +8,8 @@ type GroupView = Extract<ViewReply, { view: 'groups' }>;
 type RequestsView = Extract<ViewReply, { view: 'requests' }>;
 type DetailView = Extract<ViewReply, { view: 'detail' }>;
 type NowView = Extract<ViewReply, { view: 'now' }>;
+type CompareView = Extract<ViewReply, { view: 'compare' }>;
+type ChangesView = Extract<ViewReply, { view: 'changes' }>;
 type Press = (action: string) => () => Promise<void>;
 
 function tokens(value: number | null): string {
@@ -42,6 +45,15 @@ function rowReasoning(row: RequestRow): string {
   return row.reasoning_tokens === null ? 'Reasoning unknown' : `Reasoning ${tokens(row.reasoning_tokens)} exact`;
 }
 
+function assignmentLabel(observation: NonNullable<NowView['assignment']>) {
+  const { marker, state, ageMs, match, association } = observation;
+  if (marker === null) return `Assignment cache · ${state}`;
+  const age = ageMs === null ? 'age unknown' : `${Math.floor(ageMs / 60_000)} min old at observation`;
+  const relation = association === 'inferred' ? 'inferred for request' : match === 'model_org_entrypoint'
+    ? 'matching model, organization and entrypoint' : 'partial cache match';
+  return `Observed assignment ID ${marker} · cached ${age}${state === 'stale' ? ' · stale' : ''} · ${relation}`;
+}
+
 function toolsLabel(tools: NowView['tools']): string {
   return tools.map(tool => `${tool.name} ${tool.outcome.replaceAll('_', ' ')} ×${tool.count}`).join(' · ');
 }
@@ -65,6 +77,7 @@ function now({ Box, Text, Button }: Kit, state: PaneState, data: NowView, press:
         <Text>{`${model(latest.model)} · ${effort(latest.effort)} · ${time(latest.ended_at)}`}</Text>
         <Text>{`${tokens(latest.processed_tokens)} processed · ${tokens(latest.output_tokens)} output`}</Text>
         <Text dimColor>{rowReasoning(latest)}</Text>
+        {data.assignment ? <Text dimColor>{assignmentLabel(data.assignment)}</Text> : null}
         <Button key={`request-${latest.id}`} label="Open response" hotkey="1" onPress={press(`request-${latest.id}`)} />
       </Box> : <Text dimColor>No completed main response in this conversation.</Text>}
     </Box>
@@ -117,8 +130,9 @@ function groups(kit: Kit, state: PaneState, data: GroupView, press: Press) {
 function requests(kit: Kit, state: PaneState, data: RequestsView, press: Press) {
   const { Box, Text, Button } = kit;
   const group = state.location.view === 'requests' ? state.location.group : null;
+  const back = state.location.view === 'requests' && state.location.comparison ? 'Back to Compare' : 'Back to effort groups';
   return <Box flexDirection="column" gap={1}>
-    <Button key="back" label="Back to effort groups" hotkey="b" onPress={press('back')} />
+    <Button key="back" label={back} hotkey="b" onPress={press('back')} />
     <Text bold>{group ? `${effort(group.effort)} · ${model(group.model)} · ${group.scope}` : 'Completed responses'}</Text>
     <Text dimColor>{data.total ? `${data.total} responses · newest first` : 'No completed responses for these filters.'}</Text>
     {data.rows.map((row, index) => <Box flexDirection="column">
@@ -132,6 +146,7 @@ function requests(kit: Kit, state: PaneState, data: RequestsView, press: Press) 
 
 function detail({ Box, Text, Button }: Kit, state: PaneState, data: DetailView, press: Press) {
   const row = data.row;
+  const diagnostics = data.diagnostics;
   const back = state.location.view === 'detail' && state.location.back.view === 'now' ? 'Back to Now' : 'Back to responses';
   if (!row) return <Box flexDirection="column" gap={1}>
     <Button key="back" label={back} hotkey="b" onPress={press('back')} />
@@ -156,6 +171,7 @@ function detail({ Box, Text, Button }: Kit, state: PaneState, data: DetailView, 
       <Text dimColor>{effortLabels[row.effort_state] ?? 'Effort evidence unavailable'}</Text>
       {row.project_path ? <Text dimColor>{row.project_path}</Text> : null}
       {row.client_version ? <Text dimColor>{`Claude Code ${row.client_version}`}</Text> : null}
+      {diagnostics?.settings?.effort != null ? <Text dimColor>{`Configured effort ${diagnostics.settings.effort}`}</Text> : null}
     </Box>
     <Box flexDirection="column">
       <Text bold>{`${tokens(row.processed_tokens)} processed · ${tokens(row.output_tokens)} output`}</Text>
@@ -165,10 +181,83 @@ function detail({ Box, Text, Button }: Kit, state: PaneState, data: DetailView, 
       {row.reasoning_issue === 'conflict' ? <Text dimColor>Reasoning receipts disagree.</Text> : null}
     </Box>
     <Box flexDirection="column">
-      <Text bold>{`Stop: ${row.stop_reason.replaceAll('_', ' ')}`}</Text>
+      <Text bold>{`Stop reason · ${row.stop_reason.replaceAll('_', ' ')}`}</Text>
       <Text>{`${row.proposed_count} tool proposals`}</Text>
       {data.tools.length ? <Text dimColor>{toolsLabel(data.tools)}</Text> : null}
     </Box>
+    {diagnostics?.messageCount != null || diagnostics?.priorContextTokens != null || diagnostics?.assignment
+      ? <Box flexDirection="column">
+        <Text bold>Request evidence</Text>
+        {diagnostics.messageCount !== null ? <Text>{`${tokens(diagnostics.messageCount)} messages sent`}</Text> : null}
+        {diagnostics.priorContextTokens !== null ? <Text>{`Last measured context before turn ${tokens(diagnostics.priorContextTokens)} tokens`}</Text> : null}
+        {diagnostics.toolCount !== null ? <Text>{`${diagnostics.toolCount} registered tools at sampling`}</Text> : null}
+        {diagnostics.serverToolCount !== null ? <Text>{`${diagnostics.serverToolCount} server-side tool calls`}</Text> : null}
+        {diagnostics.assignment ? <Text dimColor>{assignmentLabel(diagnostics.assignment)}</Text> : null}
+      </Box> : null}
+  </Box>;
+}
+
+function compare({ Box, Text, Button }: Kit, state: PaneState, data: CompareView, press: Press) {
+  const { baseline, current } = data.definition;
+  return <Box flexDirection="column" gap={1}>
+    <Box flexWrap="wrap" gap={1}>
+      <Button key="comparison-days" label={`${state.comparisonDays}-day periods`} onPress={press('comparison-days')} />
+      <Button key="comparison-scope" label={state.comparisonScope === 'main' ? 'Compare main thread' : 'Compare subagents'}
+        onPress={press('comparison-scope')} />
+      <Button key="comparison-session" label={state.currentSessionOnly ? 'This conversation' : 'All conversations'}
+        onPress={press('comparison-session')} />
+    </Box>
+    <Box flexDirection="column">
+      <Text dimColor>{`Earlier ${time(Date.parse(baseline.start))} to ${time(Date.parse(baseline.end))}`}</Text>
+      <Text dimColor>{`Recent ${time(Date.parse(current.start))} to ${time(Date.parse(current.end))}`}</Text>
+    </Box>
+    {(['observed', 'comparable'] as const).map((kind, index) => {
+      const { baseline: earlier, current: recent } = data.summary[kind];
+      return <Box flexDirection="column">
+        <Text bold>{kind === 'observed' ? 'All selected work' : 'Comparable work'}</Text>
+        <Text>{`Mean processed ${tokens(earlier.mean_processed)} → ${tokens(recent.mean_processed)} · Mean output ${tokens(earlier.mean_output)} → ${tokens(recent.mean_output)}`}</Text>
+        <Text dimColor>{`${earlier.requests} → ${recent.requests} responses · ${earlier.turns} → ${recent.turns} recorded turns · ${earlier.sessions} → ${recent.sessions} conversations`}</Text>
+        <Text dimColor>{`Exact reasoning ${earlier.exact_reasoning}/${earlier.requests} → ${recent.exact_reasoning}/${recent.requests}`}</Text>
+        <Box gap={1}>
+          <Button key={`${kind}-baseline`} label="Earlier responses" hotkey={String(index * 2 + 1)}
+            onPress={press(`${kind}-baseline`)} />
+          <Button key={`${kind}-current`} label="Recent responses" hotkey={String(index * 2 + 2)}
+            onPress={press(`${kind}-current`)} />
+        </Box>
+      </Box>;
+    })}
+  </Box>;
+}
+
+function changes({ Box, Text, Button }: Kit, state: PaneState, data: ChangesView, press: Press) {
+  return <Box flexDirection="column" gap={1}>
+    <Button key="changes-session" label={state.changesCurrentOnly ? 'This conversation' : 'All conversations'}
+      onPress={press('changes-session')} />
+    {data.entries.length === 0 ? <Text dimColor>No recorded changes in this selection.</Text> : null}
+    {data.entries.map(entry => {
+      const { details, kind } = entry;
+      const settings = evidenceObject(details.settings);
+      const version = evidenceText(details.clientVersion);
+      const summary = kind === 'configuration'
+        ? [version && `Claude Code ${version}`, evidenceText(details.entrypoint), evidenceText(settings?.model),
+          settings?.effort != null && `configured effort ${settings.effort}`,
+          typeof settings?.thinkingEnabled === 'boolean' && (settings.thinkingEnabled ? 'thinking enabled' : 'thinking off'),
+          typeof settings?.fastMode === 'boolean' && (settings.fastMode ? 'fast mode enabled' : 'fast mode off'),
+          evidenceText(settings?.promptCacheTtl) && `prompt cache ${settings?.promptCacheTtl}`,
+          evidenceCount(details.toolCount) !== null && `${details.toolCount} registered tools`].filter(Boolean).join(' · ')
+        : kind === 'assignment'
+          ? [evidenceText(details.model), evidenceText(details.marker), evidenceText(details.state)].filter(Boolean).join(' · ')
+          : [evidenceText(details.model), effort(evidenceText(details.effort) ?? evidenceCount(details.effort))].filter(Boolean).join(' · ');
+      const title = kind === 'configuration' ? 'Configuration' : kind === 'assignment' ? 'Assignment cache' : 'Main request settings';
+      return <Box flexDirection="column">
+        <Text bold>{`${time(entry.observedAt)} · ${title}`}</Text>
+        <Text>{summary || 'Evidence unavailable'}</Text>
+      </Box>;
+    })}
+    {data.page > 0 || data.hasMore ? <Box gap={1}>
+      {data.page > 0 ? <Button key="previous" label="Previous" hotkey="p" onPress={press('previous')} /> : null}
+      {data.hasMore ? <Button key="next" label="Next" hotkey="j" onPress={press('next')} /> : null}
+    </Box> : null}
   </Box>;
 }
 
@@ -183,6 +272,8 @@ function body(kit: Kit, state: PaneState, press: Press) {
     case 'groups': return groups(kit, state, data, press);
     case 'requests': return requests(kit, state, data, press);
     case 'detail': return detail(kit, state, data, press);
+    case 'compare': return compare(kit, state, data, press);
+    case 'changes': return changes(kit, state, data, press);
   }
 }
 
@@ -191,9 +282,12 @@ export function insightsPane(kit: Kit, state: PaneState, dispatch: (action: stri
   const mode = state.location.view === 'detail' ? state.location.back.view : state.location.view;
   const press: Press = action => () => dispatch(action);
   return <Box flexDirection="column" gap={state.terminal ? 0 : 1} paddingX={1}>
-    <Box gap={1}>
+    <Box gap={1} flexWrap="wrap">
       <Button key="now" label="Now" hotkey="n" onPress={press('now')} variant={mode === 'now' ? 'primary' : 'secondary'} />
-      <Button key="groups" label="Requests" hotkey="r" onPress={press('groups')} variant={mode === 'now' ? 'secondary' : 'primary'} />
+      <Button key="groups" label="Requests" hotkey="r" onPress={press('groups')}
+        variant={mode === 'groups' || mode === 'requests' ? 'primary' : 'secondary'} />
+      <Button key="compare" label="Compare" hotkey="c" onPress={press('compare')} variant={mode === 'compare' ? 'primary' : 'secondary'} />
+      <Button key="changes" label="Changes" hotkey="h" onPress={press('changes')} variant={mode === 'changes' ? 'primary' : 'secondary'} />
       <Button key="refresh" label="Refresh" hotkey="u" onPress={press('refresh')} dimColor />
     </Box>
     {body(kit, state, press)}

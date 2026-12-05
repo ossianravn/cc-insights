@@ -18,6 +18,14 @@ Run `node helper/main.mts enrich-reasoning <session-id> <transcript.jsonl> [suba
 
 The report includes the count of requests with exact reasoning and the sum over those requests. Reasoning share uses the output tokens from that same set of requests. [Matching rules and verified results](docs/phase-b.md)
 
+In Claude Code, `/cc-insights enrich` uses the active conversation's transcript and includes its subagent files when present.
+
+## Explain changes and compare periods
+
+Open `/cc-insights changes` for configuration, resolved model and effort, and cached assignment observations. Open `/cc-insights compare` to compare adjacent periods, narrow to main-thread or subagent work, and open the requests that contribute to each period.
+
+The helper can save a comparison and export its exact supporting requests. Use `replay-comparison` to reproduce the exported results without the live ledger. [Comparison definitions and commands](docs/phase-e.md)
+
 ## Import and keep history
 
 Run `node helper/main.mts import <transcript.jsonl-or-directory> [...]` to import selected sources, or `node helper/main.mts import --projects` to scan your Claude Code projects directory. The latter uses `CLAUDE_CONFIG_DIR` when set and otherwise starts at `~/.claude/projects`. For a conversation that ran subagents, include its subagent files or select the project directory.

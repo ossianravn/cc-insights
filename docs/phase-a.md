@@ -6,6 +6,8 @@ Use the native finalized step result for the first live ledger. The installed te
 
 The terminal and Desktop ship separate engines. The terminal initially generated declarations on 2.1.325 and auto-updated to 2.1.337 before the recorded probe. The Desktop distribution present on disk included 2.1.335. The shared transport uses the one-shot process API and checks the helper's acknowledgment after SQLite commits. The persistent process API was introduced in 2.1.336. [Mod APIs](https://code.claude.com/docs/en/plugins/mods/api)
 
+To inspect the installed contract, run `rg --no-ignore -n "TurnStepInput|SessionInfo" .claude-plugin/types/claude-code/index.d.ts`. Searching the ignored generated directory with `--hidden` alone skips it.
+
 ## Terminal evidence
 
 On Windows, run `./probes/terminal.ps1` from the repository. It checks the helper with a local command, asks Sonnet to read a deliberately missing file and a fixture, delegates a foreground read, then resumes the same conversation at a higher effort.

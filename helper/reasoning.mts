@@ -1,3 +1,5 @@
+import { lstatSync, readdirSync } from 'node:fs';
+import { isAbsolute, join, parse } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { transaction } from './ledger.mts';
 import { readTranscript, type TranscriptResponse } from './transcript.mts';
@@ -92,4 +94,15 @@ export async function enrichReasoning(db: DatabaseSync, sessionId: string, paths
     `).get(sessionId)?.count;
     return { transcriptResponses: responses.length, matched: matches.length, added, unchanged, conflicts, remainingUnknown };
   });
+}
+
+export function activeSessionTranscripts(path: string) {
+  const { dir, name, ext } = parse(path);
+  if (!isAbsolute(path) || ext.toLowerCase() !== '.jsonl') throw new Error('Expected the active session’s absolute JSONL path.');
+  const children = join(dir, name, 'subagents');
+  const stat = lstatSync(children, { throwIfNoEntry: false });
+  if (!stat?.isDirectory()) return [path];
+  return [path, ...readdirSync(children, { withFileTypes: true })
+    .filter(entry => entry.isFile() && /^agent-[^/\\]+\.jsonl$/i.test(entry.name))
+    .map(entry => join(children, entry.name))];
 }

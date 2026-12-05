@@ -92,6 +92,12 @@ function summarize(sample: Samples) {
   };
 }
 
+export function summarizeRequests(rows: Iterable<UsageRow>) {
+  const sample = samples();
+  for (const row of rows) add(sample, row);
+  return summarize(sample);
+}
+
 export function effortReport(db: DatabaseSync, filters: RequestFilters) {
   const totals = samples();
   const groups = new Map<string, { dimensions: Dimensions; values: Samples }>();

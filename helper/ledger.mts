@@ -4,13 +4,16 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { URL } from 'node:url';
 import type { AppendBatch, Observation } from '../core/observations.ts';
+import { readCachedAssignment } from './assignment.mts';
 import { effortReport } from './effort-report.mts';
+import { writeConfiguration, writeDiagnostics } from './request-evidence.mts';
 import { allRequests } from './request-filter.mts';
 
 const baseMigration = new URL('../db/migrations/001-ledger.sql', import.meta.url);
 const migrations = [
   { version: 2, file: new URL('../db/migrations/002-request-reasoning.sql', import.meta.url) },
   { version: 3, file: new URL('../db/migrations/003-transcript-history.sql', import.meta.url) },
+  { version: 4, file: new URL('../db/migrations/004-request-evidence.sql', import.meta.url) },
 ];
 
 export function databasePath(): string {
@@ -72,8 +75,11 @@ export function openLedger(path: string): DatabaseSync {
   }
 }
 
-function insertObservation(db: DatabaseSync, sessionId: string, event: Observation): void {
+function insertObservation(db: DatabaseSync, sessionId: string, event: Observation, entrypoint: string | null): void {
   switch (event.kind) {
+    case 'configuration':
+      writeConfiguration(db, sessionId, event.sample, entrypoint);
+      return;
     case 'step': {
       const { usage } = event;
       db.prepare(`
@@ -122,12 +128,20 @@ function insertObservation(db: DatabaseSync, sessionId: string, event: Observati
 }
 
 export function appendBatch(db: DatabaseSync, batch: AppendBatch): void {
+  const observed = batch.observations.map(event => ({
+    event,
+    assignment: event.kind === 'step' && event.diagnostics
+      ? readCachedAssignment(event.reportedModel ?? event.requestedModel, batch.entrypoint, Date.now()) : null,
+  }));
   transaction(db, () => {
     db.prepare(`
       INSERT INTO sessions (session_id, entrypoint) VALUES (?, ?)
       ON CONFLICT (session_id) DO UPDATE SET entrypoint = COALESCE(sessions.entrypoint, excluded.entrypoint)
     `).run(batch.sessionId, batch.entrypoint);
-    for (const event of batch.observations) insertObservation(db, batch.sessionId, event);
+    for (const { event, assignment } of observed) {
+      insertObservation(db, batch.sessionId, event, batch.entrypoint);
+      if (event.kind === 'step' && assignment) writeDiagnostics(db, batch.sessionId, event, assignment, batch.entrypoint);
+    }
   });
 }
 
