@@ -1,4 +1,5 @@
 import type { EngineInterface } from 'claude-code';
+import {historyAction,loadHistory} from './history-runtime';
 import { evidenceCount, evidenceObject } from '../core/evidence';
 import { parseViewReply } from '../core/views';
 import { navigate, preferences, restorePreferences, viewQuery, type PaneState } from './pane-state';
@@ -24,7 +25,7 @@ async function loadView($: EngineInterface, state: PaneState, showLoading: boole
     const query = viewQuery(state, await $.session.id());
     const [result, context] = await Promise.all([
       $.process.run([state.node, `${$.plugin.root}/helper/main.mts`, 'view'], {
-        stdin: JSON.stringify(query), timeoutMs: 2_500,
+        stdin: JSON.stringify(query), timeoutMs: 30_000,
       }),
       query.view === 'now' ? $.session.usage().then(usage => usage.context).catch(() => null) : null,
     ]);
@@ -50,6 +51,10 @@ function followsCapture(state: PaneState) {
 }
 
 export async function refreshVisible($: EngineInterface, state: PaneState) {
+  if (state.history.open) {
+    if (state.shown&&!state.history.loading) void loadHistory($,state);
+    return;
+  }
   if (!followsCapture(state) || state.presentation.status === 'loading') return;
   try {
     const panes = await $.ui.panes();
@@ -63,6 +68,17 @@ export async function refreshVisible($: EngineInterface, state: PaneState) {
 }
 
 export async function pressInsights($: EngineInterface, state: PaneState, action: string) {
+  if (action==='picker-refresh') { $.ui.invalidate('ui.render'); return; }
+  if (action.startsWith('h:')) return historyAction($,state,action);
+  if (action==='back' && state.location.view==='detail' && state.history.panel==='records') {
+    return historyAction($,state,'h:open');
+  }
+  state.history.open=false;
+  if (action.startsWith('record:')) {
+    state.location={view:'detail',id:Number(action.slice(7)),back:{view:'now'}};
+    return loadView($,state,true);
+  }
+  if (action==='now'||action==='compare') state.history.panel='';
   if (action === 'save-comparison' || action === 'export-requests') {
     const ready = state.presentation;
     if (ready.status !== 'ready' || ready.reply.view !== state.location.view) return;
@@ -122,8 +138,11 @@ async function enrichActiveSession($: EngineInterface, state: PaneState) {
 }
 
 export async function openInsights($: EngineInterface, state: PaneState, args: string) {
+  state.history.open=args===''||args==='history';
+  state.history.panel='';
   switch (args) {
-    case '': state.location = { view: state.screen }; break;
+    case 'history':
+    case '': break;
     case 'session':
     case 'now': state.location = { view: 'now' }; state.screen = 'now'; break;
     case 'requests': state.location = { view: 'groups', page: 0 }; break;
@@ -142,13 +161,18 @@ export async function openInsights($: EngineInterface, state: PaneState, args: s
     try { await $.store.set(preferencesKey, preferences(state)); }
     catch { $.ui.log('Insights could not save pane preferences.', { to: 'debug' }); }
   }
-  await loadView($, state, true);
+  if (state.history.open) await loadHistory($,state);
+  else await loadView($, state, true);
   const opened = await $.ui.open({
     id: paneId, title: 'Insights', focus: true, closeOnEscape: true,
     ...(state.terminal ? { placement: 'full' } : { rows: 22, columns: 70 }),
   });
   state.shown = opened.isPlaced;
   if (state.shown) return { text: '' };
+  if (state.history.open) {
+    const h=state.history;
+    return {text:h.error??`History · ${h.data?.requests} saved requests · ${h.data?.model??'No model yet'} · ${h.data?.count} selected`};
+  }
   if (state.presentation.status === 'ready') {
     const reply = state.presentation.reply;
     if (reply.view === 'now' || reply.view === 'groups') {

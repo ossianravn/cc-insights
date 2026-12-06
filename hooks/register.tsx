@@ -11,6 +11,7 @@ import { captureError, collectorHost, newCollector } from './capture';
 import { collectConfiguration } from './configuration';
 import { insightsPane } from './pane';
 import { newPaneState } from './pane-state';
+import {restoreHistory,scheduleHistory} from './history-runtime';
 import { openInsights, pressInsights, readPanePreferences, refreshVisible } from './view-runtime';
 
 const command = 'insights-probe';
@@ -61,10 +62,16 @@ export const register: Register = on => {
     insights.node = status.node;
     insights.terminal = event.surface === 'terminal';
     await readPanePreferences($, insights);
+    await restoreHistory($,insights);
     const version = await $.session.version().catch(() => null);
     client = { clientVersion: evidenceText(version?.version), builtAt: evidenceText(version?.builtAt) };
     const identity = await $.session.id().catch(() => null);
-    if (identity) collector.setTarget(await transcriptTarget($, identity));
+    if (identity) {
+      const target=await transcriptTarget($,identity);
+      collector.setTarget(target);
+      insights.history.active=target.path??undefined;
+    }
+    scheduleHistory($,insights);
     latestConfiguration = await collectConfiguration($, client);
     const host = collectorHost($, insights);
     await collector.save(host, { kind: 'configuration', sample: latestConfiguration }, identity ?? undefined);

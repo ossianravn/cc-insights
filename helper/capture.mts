@@ -32,7 +32,7 @@ function syncTranscript(db: DatabaseSync, transcript: TranscriptTarget | null): 
   if (transcript === null) return null;
   try {
     if (transcript.path && lstatSync(transcript.path, { throwIfNoEntry: false })?.isFile()) {
-      importHistory(db, activeSessionTranscripts(transcript.path), false);
+      importHistory(db, activeSessionTranscripts(transcript.path), false,Date.now()+400);
       return reconcileActiveTranscript(db, transcript.sessionId);
     }
   } catch {

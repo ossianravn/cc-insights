@@ -18,7 +18,7 @@ function host(db: DatabaseSync, persistentStore = sharedStore()) {
   const hooks = new Map<string, Handler>();
   const { register } = loadHook<{ register: (on: (...args: unknown[]) => void) => void }>('hooks/register.tsx');
   register((name, ...args) => hooks.set(String(name), args.at(-1) as Handler));
-  const timers: { callback: () => Promise<void>; enabled: boolean }[] = [];
+  const timers: { callback: () => Promise<void>; enabled: boolean; delay:number }[] = [];
   let dispatch = (job: CaptureJob) => service(job, db);
   const engine = {
     plugin: { root: 'fixture' },
@@ -35,13 +35,15 @@ function host(db: DatabaseSync, persistentStore = sharedStore()) {
     command: { register: async () => undefined },
     process: {
       async run(_argv: string[], { stdin }: { stdin: string }) {
+        if (_argv[2]==='tick') return {exitCode:0,stdout:'{"busy":false}',stderr:''};
         return { exitCode: 0, stdout: dispatch(JSON.parse(stdin)), stderr: '' };
       },
     },
     clock: {
       after(_delay: number, callback: () => Promise<void>) {
-        const timer = { callback, enabled: true };
+        const timer = { callback, enabled: true, delay:_delay };
         timers.push(timer);
+        timers.sort((a,b)=>a.delay-b.delay);
         return { cancel() { timer.enabled = false; } };
       },
       sleep: async () => undefined,
@@ -91,6 +93,7 @@ test('a downstream rewrite leaves input effort distinct until a verified receipt
   t.after(() => { db.close(); rmSync(path, { force: true }); rmdirSync(directory); });
   const app = host(db);
   await app.initialize();
+  await app.runTimer(); // Startup discovery runs independently of the capture timer.
   await step(app, 0, { tool: true });
   await app.runTimer();
   const before = db.prepare('SELECT id, effort, observed_effort, effort_state FROM ledger_requests').get();

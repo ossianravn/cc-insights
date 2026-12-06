@@ -4,6 +4,7 @@ import { visibleReply, type PaneState } from './pane-state';
 import { changesPane, detailPane, groupsPane, requestsPane } from './request-pane';
 import { sessionPane } from './session-pane';
 import { trendsPane } from './trends-pane';
+import {historyPane} from './history-pane';
 
 type Delivery = {
   pending: number;
@@ -41,18 +42,8 @@ function captureDrawer(kit: Kit, capture: Capture | null, delivery: Delivery, di
     <Text size="caption" dimColor>Reasoning coverage requires exact counts. Subagent ancestry and auxiliary traffic may be unavailable.</Text>
     <Box flexWrap="wrap" gap={1}>
       {action(kit, dispatch, 'refresh', 'Refresh')}
-      {action(kit, dispatch, 'show-import', 'Import history')}
+      {action(kit, dispatch, 'h:open', 'History and sources')}
     </Box>
-  </Box>;
-}
-
-function importDrawer(kit: Kit) {
-  const { Box, Text } = kit;
-  return <Box flexDirection="column">
-    <Text weight="semibold">Import history</Text>
-    <Text size="footnote">From the cc-insights checkout, run this command to index your local Claude Code projects.</Text>
-    <Text size="footnote" mono>node helper/main.mts import --projects</Text>
-    <Text size="caption" dimColor>Then refresh Capture status. You can also pass a transcript file or directory.</Text>
   </Box>;
 }
 
@@ -76,6 +67,14 @@ export function insightsPane(kit: Kit, state: PaneState, dispatch: Dispatch, geo
   const delivery = geometry.delivery ?? idle;
   const status = label(capture, delivery);
   if (geometry.placement === 'widget') return <Text size="footnote" wrap="truncate-end">{`Insights · ${status}`}</Text>;
+  if (state.history.open) return <Box flexDirection="column" paddingX={state.terminal?0:1}>
+    <Box flexDirection="row" gap={1}>
+      <Text weight="semibold">History</Text>
+      {action(kit,dispatch,'now','Session')}
+      {action(kit,dispatch,'compare','Trends')}
+    </Box>
+    {historyPane(kit,state,layout,dispatch)}
+  </Box>;
   return <Box flexDirection="column" gap={state.terminal ? 0 : 0.7} paddingX={state.terminal ? 0 : 1}>
     <Box flexDirection="row" justifyContent="space-between" alignItems="center" flexWrap="wrap">
       <Text size="heading" weight="semibold">Insights</Text>
@@ -83,12 +82,12 @@ export function insightsPane(kit: Kit, state: PaneState, dispatch: Dispatch, geo
         hotkey: state.terminal ? 'i' : undefined })}
     </Box>
     <Box flexDirection="row" gap={1} alignItems="center">
+      {action(kit,dispatch,'h:open','History')}
       {action(kit, dispatch, 'now', 'Session', { active: state.screen === 'now', hotkey: state.terminal ? 's' : undefined })}
       {action(kit, dispatch, 'compare', 'Trends', { active: state.screen === 'compare', hotkey: state.terminal ? 't' : undefined })}
       {state.terminal && layout.columns >= 56 ? <Text dimColor>Tab focus · Enter select · Esc close</Text> : null}
     </Box>
     {state.drawer === 'capture' ? captureDrawer(kit, capture, delivery, dispatch) : null}
-    {state.drawer === 'import' ? importDrawer(kit) : null}
     {state.notice ? <Text size="footnote">{state.notice}</Text> : null}
     {state.presentation.status === 'error' ? <Box flexDirection="column">
       <Text weight="semibold">Could not refresh recorded usage</Text>

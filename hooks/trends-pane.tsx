@@ -2,7 +2,7 @@ import { evidenceCount, evidenceObject, evidenceText } from '../core/evidence';
 import { metricNames, metrics, type ChangeAnnotation, type Measure, type Metric } from '../core/trends';
 import type { ViewReply } from '../core/views';
 import type { PaneState } from './pane-state';
-import { action, date, delta, effort, metricValue, narrow, number, sample, scopeName, select, when,
+import { action, date, delta, effort, metricValue, narrow, number, sample, scopeName, pagedSelect, when,
   type Dispatch, type Kit, type PaneLayout } from './pane-ui';
 import { svgChart, terminalChart } from './trend-chart';
 
@@ -26,11 +26,11 @@ function selectors(kit: Kit, state: PaneState, data: Trends, dispatch: Dispatch)
     : list.flatMap(value => value === null ? [] : [{ value: JSON.stringify(value), label: effort(value) }]);
   const models = [...new Set([...(model ? [model] : []), ...data.choices.models])];
   return <Box flexDirection="row" flexWrap="wrap" gap={1} alignItems="center">
-    {select(kit, dispatch, 'model', 'Model', models.length
+    {pagedSelect(state,kit, dispatch, 'model', 'Model', models.length
       ? models.map(model => ({ value: model, label: shortLabel(model) })) : [{ value: '', label: 'No history' }], model)}
-    {select(kit, dispatch, 'effort', 'Thinking', efforts.length ? efforts : [{ value: '', label: 'Unverified' }],
+    {pagedSelect(state,kit, dispatch, 'effort', 'Thinking', efforts.length ? efforts : [{ value: '', label: 'Unverified' }],
       selected == null ? '' : JSON.stringify(selected))}
-    {select(kit, dispatch, 'days', 'Period', ranges, state.trend.dates ? 'custom' : String(state.trend.days))}
+    {pagedSelect(state,kit, dispatch, 'days', 'Period', ranges, state.trend.dates ? 'custom' : String(state.trend.days))}
   </Box>;
 }
 
@@ -62,7 +62,7 @@ function chart(kit: Kit, state: PaneState, data: Trends, analysis: Analysis, met
       ? 'Recorded requests · previous left, current right'
       : 'Daily buckets or wider for long ranges · missing data shown as gaps'}</Text>
       : <Text size="footnote" dimColor>No measurements to plot in this cohort.</Text>}
-    {points.length ? select(kit, dispatch, 'point', 'Inspect chart', [{ value: '', label: 'Select a point' },
+    {points.length ? pagedSelect(state,kit, dispatch, 'point', 'Inspect chart', [{ value: '', label: 'Select a point' },
       ...points.map(point => ({ value: point.key, label: `${point.side === 'baseline' ? 'Previous' : 'Current'} · ${
         point.requestId ? when(point.at) : stamp(point.start, point.end)} · ${metricValue(point.measure.value, metric, true)}` }))],
     state.point ?? '') : null}
@@ -131,17 +131,17 @@ function filters(kit: Kit, state: PaneState, data: Trends, dispatch: Dispatch) {
   </Box>;
   if (state.drawer !== 'filters') return null;
   return <Box flexDirection="column" gap={1}>
-    {select(kit, dispatch, 'project', 'Project', [{ label: 'All projects', value: '' },
+    {pagedSelect(state,kit, dispatch, 'project', 'Project', [{ label: 'All projects', value: '' },
       ...data.choices.projects.map(value => ({ value, label: shortLabel(value) }))], trend.project ?? '')}
-    {select(kit, dispatch, 'trend-scope', 'Scope', ['main', 'subagent', 'unknown', 'all'].map(value => ({
+    {pagedSelect(state,kit, dispatch, 'trend-scope', 'Scope', ['main', 'subagent', 'unknown', 'all'].map(value => ({
       value, label: scopeName(value === 'all' ? undefined : value === 'main' ? 'main' : value === 'subagent' ? 'subagent' : 'unknown'),
     })), trend.scope ?? 'all')}
-    {select(kit, dispatch, 'position', 'Request position', [optional,
+    {pagedSelect(state,kit, dispatch, 'position', 'Request position', [optional,
       { value: 'first', label: 'First in turn' }, { value: 'later', label: 'Later in turn' },
       { value: 'unknown', label: 'Unknown position' }], trend.position ?? '')}
-    {select(kit, dispatch, 'evidence', 'Thinking evidence', [{ value: 'verified', label: 'Verified effective level' },
+    {pagedSelect(state,kit, dispatch, 'evidence', 'Thinking evidence', [{ value: 'verified', label: 'Verified effective level' },
       { value: 'observed', label: 'Observed client input' }, { value: 'unresolved', label: 'Unresolved effective level' }], trend.evidence)}
-    {select(kit, dispatch, 'reasoning-filter', 'Reasoning coverage', [optional,
+    {pagedSelect(state,kit, dispatch, 'reasoning-filter', 'Reasoning coverage', [optional,
       { value: 'exact', label: 'Exact counts' }, { value: 'unknown', label: 'Unavailable counts' }], trend.reasoning ?? '')}
     <Box flexWrap="wrap" gap={1}>
       {action(kit, dispatch, 'refresh', 'Refresh', { hotkey: state.terminal ? 'u' : undefined })}
@@ -202,7 +202,7 @@ export function trendsPane(kit: Kit, state: PaneState, data: Trends, layout: Pan
       {related(kit, 'processed', 'Mean processed tokens', analysis.current.processed, analysis.baseline.processed, dispatch)}
       {related(kit, 'reasoning', 'Mean reported reasoning', analysis.current.reasoning, analysis.baseline.reasoning, dispatch)}
     </Box>
-    {select(kit, dispatch, 'metric', 'Chart metric', metrics.map(value => ({ value, label: metricNames[value] })), metric)}
+    {pagedSelect(state,kit, dispatch, 'metric', 'Chart metric', metrics.map(value => ({ value, label: metricNames[value] })), metric)}
     {recent.requests ? action(kit, dispatch, 'show-distribution', 'Token distribution', { secondary: true }) : null}
     {supporting(kit, state, data, analysis, metric, shaky, dispatch)}
   </Box>;
@@ -225,7 +225,7 @@ function supporting(kit: Kit, state: PaneState, data: Trends, analysis: Analysis
       </Box> : null}
     </Box>
     {annotations.length ? <Box flexDirection="column">
-      {select(kit, dispatch, 'annotation', 'Changes', [{ value: '', label: `${annotations.length} recorded observations` },
+      {pagedSelect(state,kit, dispatch, 'annotation', 'Changes', [{ value: '', label: `${annotations.length} recorded observations` },
         ...annotations.map(item => ({ value: item.key, label: `${date(item.at)} · ${eventName(item)}` }))], state.annotation ?? '')}
       {event && state.drawer === 'changes' ? annotationDetails(kit, event, dispatch) : null}
     </Box> : null}

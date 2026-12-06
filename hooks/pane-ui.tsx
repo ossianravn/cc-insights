@@ -1,6 +1,7 @@
 import type { ElementConstructor, EngineInterface, SvgProps } from 'claude-code';
 import type { Measure, Metric, ToolCounts } from '../core/trends';
 import type { Effort, Scope } from '../core/views';
+import type { PaneState } from './pane-state';
 
 export type Kit = Pick<ReturnType<EngineInterface['ui']['resolve']>, 'Box' | 'Text' | 'Button' | 'Select' | 'Input'> &
   { Svg?: ElementConstructor<SvgProps> };
@@ -99,4 +100,32 @@ export function select({ Select }: Kit, dispatch: Dispatch, key: string, label: 
 
 export function narrow(layout: PaneLayout) {
   return layout.columns < (layout.terminal ? 68 : 54);
+}
+
+// Claude rejects the entire pane when any Select exceeds 64 entries.
+export function pagedSelect(state: PaneState, kit: Kit, dispatch: Dispatch, key: string,
+  label: string, options: Option[], value?: string) {
+  if (options.length<=64) return select(kit,dispatch,key,label,options,value);
+  const {Box,Input,Text,Button}=kit;
+  const current=state.pickers[key]??{search:'',page:0};
+  const pinned=options.filter((o,i)=>i===0||o.value===value);
+  const term=current.search.trim().toLowerCase();
+  const matches=options.filter(o=>!pinned.includes(o)&&o.label.toLowerCase().includes(term));
+  const size=60, pages=Math.max(1,Math.ceil(matches.length/size));
+  const page=Math.min(current.page,pages-1);
+  function update(search:string,next:number) {
+    state.pickers[key]={search,page:next};
+    void dispatch('picker-refresh');
+  }
+  return <Box flexDirection="column">
+    <Input key={key+'-search'} label={'Find '+label.toLowerCase()} value={current.search}
+      placeholder="Type part of a name" onInput={s=>update(s,0)} onSubmit={s=>update(s,0)}/>
+    {select(kit,dispatch,key,label,[...pinned,...matches.slice(page*size,(page+1)*size)],value)}
+    <Box flexDirection="row" flexWrap="wrap" gap={1}>
+      {page>0?<Button key={key+'-prev'} plain label="Previous" onPress={()=>update(current.search,page-1)}/>:null}
+      <Text dimColor>{matches.length?'Page '+(page+1)+' of '+pages:'No other matches'}</Text>
+      {page+1<pages?<Button key={key+'-next'} plain label="Next" onPress={()=>update(current.search,page+1)}/>:null}
+      {term?<Button key={key+'-clear'} plain label="Clear search" onPress={()=>update('',0)}/>:null}
+    </Box>
+  </Box>;
 }

@@ -16,6 +16,7 @@ const migrations = [
   { version: 4, file: new URL('../db/migrations/004-request-evidence.sql', import.meta.url) },
   { version: 5, file: new URL('../db/migrations/005-collection-evidence.sql', import.meta.url) },
   { version: 6, file: new URL('../db/migrations/006-collection-lifecycle.sql', import.meta.url) },
+  { version: 7, file: new URL('../db/migrations/007-discovery.sql', import.meta.url) },
 ];
 
 export function databasePath(): string {

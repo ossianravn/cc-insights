@@ -59,6 +59,7 @@ export function groupsPane(kit: Kit, data: Groups, layout: PaneLayout, dispatch:
 }
 
 export function detailPane(kit: Kit, data: Detail, layout: PaneLayout, dispatch: Dispatch) {
+  const when=(at:number|null)=>at==null?'Unavailable':new Date(at).toISOString().slice(0,19).replace('T',' ')+' UTC';
   const { Box, Text } = kit;
   const { row, diagnostics } = data;
   const assignment = diagnostics?.assignment;

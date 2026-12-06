@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { scan } from './discovery.mts';
+import { history,replayHistory } from './history-view.mts';
+import { initialHistory } from '../core/history.ts';
 import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { dirname, join, resolve } from 'node:path';
@@ -59,10 +62,16 @@ function readJson(path?: string): unknown {
 const ledgerOperations = new Set([
   'append', 'report', 'enrich-reasoning', 'enrich-session', 'view', 'export', 'export-csv', 'import', 'import-status', 'changes', 'request',
   'compare', 'save-comparison', 'export-comparison', 'export-selection', 'list-comparisons',
-  'capture', 'capture-status',
+  'capture', 'capture-status', 'scan', 'tick', 'history', 'export-history',
 ]);
 
 async function main([operation, operand, ...args]: string[]) {
+  if (operation==='replay-history') {
+    const result=replayHistory(readJson(operand) as ReturnType<typeof history>);
+    writeJson(result);
+    if (!result.matchesExport) process.exitCode=1;
+    return;
+  }
   if (operation === 'replay-comparison') {
     const result = replayComparison(readJson(operand));
     writeJson(result);
@@ -81,7 +90,32 @@ async function main([operation, operand, ...args]: string[]) {
   const importPaths = operation === 'import' ? importInputs(operand, args) : [];
   const db = openLedger(path);
   try {
-    if (operation === 'append') {
+    if (operation === 'history' || operation === 'export-history') {
+      const query={...initialHistory(),...(operand==='-'?readJson():operand?readJson(operand):{}) as object};
+      const result=history(db,query,operation==='export-history');
+      if ('fingerprint' in query && query.fingerprint && query.fingerprint!==result.fingerprint)
+        throw Error('History changed. Refresh the selection before exporting.');
+      if (operation==='history') writeJson(result);
+      else {
+        const folder=join(dirname(path),'exports');
+        mkdirSync(folder,{recursive:true});
+        const destination=join(folder,'history-'+randomUUID()+'.json');
+        writeFileSync(destination,JSON.stringify(result),{flag:'wx'});
+        writeJson({path:destination,requests:result.selected});
+      }
+    } else if (operation === 'tick') {
+      writeJson(scan(db,args.slice(1),operand==='now',430,args[0]));
+    } else if (operation === 'scan') {
+      let result=scan(db,operand?[operand,...args]:[],true);
+      let peak=result.elapsed, slices=1;
+      while(result.busy) {
+        if (!result.steps) await new Promise(resolve=>setTimeout(resolve,200));
+        result=scan(db);
+        peak=Math.max(peak,result.elapsed);
+        slices++;
+      }
+      writeJson({ ...result,peak,slices });
+    } else if (operation === 'append') {
       appendBatch(db, parseBatch(readFileSync(0, 'utf8')));
       process.stdout.write(JSON.stringify({ version: 1, committed: true }));
     } else if (operation === 'capture') {

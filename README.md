@@ -1,23 +1,27 @@
 # Claude Code Insights
 
-Claude Code Insights records request usage, effort, and tool outcomes to local SQLite. It groups completed responses by verified effective effort and shows observed inputs and unresolved values separately. It collects live data with the pane closed and can import older Claude Code transcripts.
+Claude Code Insights automatically indexes local conversation history across projects. Open History to see how tokens per request, tool outcomes and timing change by model and thinking level. Collection continues with the pane closed.
 
 ## Install
 
 The verified Windows setup uses Claude Code terminal 2.1.337 or the 2.1.335 engine bundled with Claude Code Desktop, plus a separate Node.js 24 installation. The helper uses Node’s built-in SQLite driver and ships with its migrations. [Windows compatibility and verification](docs/phase-f.md)
 
-Install from the folder where you want to collect usage.
+Install once for your user account. For an unpublished checkout, replace the GitHub repository below with its absolute folder path.
 
 ```sh
 claude plugin marketplace add ossianravn/cc-insights
-claude plugin install cc-insights@cc-insights-dev --scope local
+claude plugin install cc-insights@cc-insights-dev --scope user
 ```
 
-Open or restart a local Claude Code session in that folder, then run `/insights-probe` to confirm SQLite acknowledged a write. In Claude Code Desktop, open the same folder in a local **Code** session. Run `/cc-insights` to open Session or return to your last screen. [Claude Code marketplace installation](https://code.claude.com/docs/en/plugins/create-marketplace)
+Restart Claude Code or open a new local Desktop Code session in any project. Run `/cc-insights` to open History. If upgrading a project-only installation, verify user enablement with `claude plugin list`, then run `claude plugin uninstall cc-insights@cc-insights-dev --scope local --keep-data` from that project. Keep local scope for isolated development.
 
 Make `node` available to the Claude Code process. If the launcher uses a different path, set `CC_INSIGHTS_NODE` to the absolute path of the Node executable in the environment that launches it. [Node.js SQLite API](https://nodejs.org/download/release/latest-v24.x/docs/api/sqlite.html)
 
 ## Use the pane
+
+History starts with the last 30 UTC calendar days across projects. It uses your selected model or the most frequent model. The model list includes older models with zero requests in the interval. Choose **All retained dates** to see older usage. Each thinking group shows its mean and how many requests supplied that measurement. Observed settings can differ from the effective setting. Missing values leave gaps. Zero counts as a measurement.
+
+Use **View requests** to select a group and date, then open a receipt. **Compare previous period** adds an equal interval. **Changes** can split the interval at an observation. Export a comparison and run `node helper/main.mts replay-history <export.json>` to recompute its groups offline. The separate Trends screen retains the older comparison workflow.
 
 - Session shows the latest request, the main turn, conversation totals by scope, and recent requests. Select a request to see input, cache, exact reasoning evidence, and tool outcomes. The capture indicator shows delivery and import status.
 - Trends defaults to the current 14 calendar days and the preceding 14, with one model and verified thinking level on the main thread. Select a thinking level or a chart point to see its contributing requests. Filters also offers an observed-thinking analysis and comparison saving.
@@ -48,6 +52,12 @@ Open `/cc-insights trends` for date ranges, per-request means, and sample covera
 Save the current comparison from Filters. A comparison's request drilldowns use the same cohort, including any selected metric or point. Export selected requests from the drilldown to a JSON file in the ledger's `exports` folder. Use `replay-comparison` to reproduce a saved comparison export without the live ledger. [Comparison definitions and commands](docs/phase-e.md)
 
 ## Import and keep history
+
+Normal startup schedules indexing even with the pane closed. **Sources** shows progress, problems, the last completed pass and an action to scan again. Keep Windows and WSL separate. Each installation uses its own local transcript folders and SQLite database. Add another folder on the same operating system under **Sources** or set `CC_INSIGHTS_ROOTS` using the platform path separator. Registered roots persist in the database. Matching response IDs count once. Source filters rely on recorded transcript links and can omit unlinked native requests.
+
+Under **Filters**, type part of a project path to narrow a long list, or use **Next** and **Previous**. The current selection stays available while you search.
+
+While a session stays open, the collector checks again about a minute after each pass. Large backlogs, unavailable shares and a sleeping host can extend that delay. It resumes committed work after restart. Removing logs leaves saved facts available. The recorded date span can contain gaps. Incomplete lines wait for a newline. Use `node helper/main.mts scan [additional-folder]` to run the same queue while Claude Code is closed. The following one-off importer remains available.
 
 Run `node helper/main.mts import <transcript.jsonl-or-directory> [...]` to import selected sources, or `node helper/main.mts import --projects` to scan your Claude Code projects directory. The latter uses `CLAUDE_CONFIG_DIR` when set and otherwise starts at `~/.claude/projects`. For a conversation that ran subagents, include its subagent files or select the project directory.
 

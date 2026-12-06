@@ -7,7 +7,9 @@ type ExportMap = Record<string, unknown>;
 export function loadHook<T>(name: string): T {
   const loaded = new Map<string, ExportMap>();
   const root = resolve(import.meta.dirname, '..');
-  const createElement = (type: unknown, props: unknown, key?: string) => ({ type, props, key });
+  // Match the engine's JSX factory so a local binding named h cannot silently break rendering.
+  const createElement = (type: unknown, props: {key?:string}|null, ...children:unknown[]) =>
+    ({type,key:props?.key,props:{...props,children:children.length===1?children[0]:children}});
   function load(path: string): ExportMap {
     const known = loaded.get(path);
     if (known) return known;
@@ -15,10 +17,9 @@ export function loadHook<T>(name: string): T {
     loaded.set(path, module.exports);
     const js = ts.transpileModule(readFileSync(path, 'utf8'), {
       fileName: path,
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React,jsxFactory:'h' },
     }).outputText;
     const require = (specifier: string) => {
-      if (specifier === 'react/jsx-runtime') return { jsx: createElement, jsxs: createElement };
       if (!specifier.startsWith('.')) throw new Error(`Unexpected hook import ${specifier}`);
       const base = resolve(dirname(path), specifier);
       if (extname(base)) return load(base);
@@ -26,7 +27,7 @@ export function loadHook<T>(name: string): T {
       if (!supported) throw new Error(`Hook fixture cannot find ${specifier}`);
       return load(supported);
     };
-    new Function('require', 'module', 'exports', js)(require, module, module.exports);
+    new Function('require', 'module', 'exports','h', js)(require, module, module.exports,createElement);
     return module.exports;
   }
   return load(resolve(root, name)) as T;

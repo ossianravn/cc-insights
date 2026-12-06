@@ -80,7 +80,7 @@ function markChanged(db: DatabaseSync, path: string, cursor: Cursor) {
   });
 }
 
-function importFile(db: DatabaseSync, path: string, write: ReturnType<typeof historyWriter>) {
+export function importFile(db: DatabaseSync, path: string, write: ReturnType<typeof historyWriter>, deadline = Infinity) {
   const fd = openSync(path, 'r');
   try {
     const snapshot = openedSnapshot(fd);
@@ -122,6 +122,7 @@ function importFile(db: DatabaseSync, path: string, write: ReturnType<typeof his
       finalized += committed;
       invalid += batch.invalid;
       if (status !== 'pending') return { advanced, finalized, invalid, status };
+      if (Date.now() >= deadline) return { advanced, finalized, invalid, status };
       cursor = { ...cursor, offset: batch.offset, size: snapshot.size, modifiedNs: snapshot.modifiedNs,
         checkpoint: boundary, status };
     }
@@ -137,6 +138,14 @@ export function claudeProjectsPath(): string {
   return join(override || join(homedir(), '.claude'), 'projects');
 }
 
+export function requireLocalSource(path:string,platform=process.platform) {
+  const normalized=path.replaceAll('\\','/').replace(/^\/\/\?\/([a-z]:\/)/i,'$1');
+  if ((platform==='win32' && normalized.startsWith('//')) ||
+      (platform==='linux' && /^\/mnt\/[a-z](\/|$)/i.test(normalized))) {
+    throw Error('Choose a Claude transcript folder on this operating system. Keep Windows and WSL histories separate.');
+  }
+}
+
 function transcriptFile(path: string): boolean {
   return extname(path).toLowerCase() === '.jsonl';
 }
@@ -147,6 +156,7 @@ function discover(inputs: readonly string[], known: Set<string>) {
   const missing = new Set<string>();
   for (const input of inputs) {
     const path = resolve(input);
+    requireLocalSource(path);
     const stat = lstatSync(path, { throwIfNoEntry: false });
     if (!stat) {
       if (!known.has(path)) throw new Error(`Transcript source does not exist: ${path}`);
@@ -155,6 +165,7 @@ function discover(inputs: readonly string[], known: Set<string>) {
     }
     if (stat.isSymbolicLink()) throw new Error(`Select the transcript's real path: ${path}`);
     const root = realpathSync(path);
+    requireLocalSource(root);
     if (stat.isFile() && transcriptFile(root)) {
       files.add(root);
       continue;
@@ -182,7 +193,7 @@ function discover(inputs: readonly string[], known: Set<string>) {
   return { paths: [...files].sort(), missing };
 }
 
-export function importHistory(db: DatabaseSync, paths: readonly string[], reconcileSources = true) {
+export function importHistory(db: DatabaseSync, paths: readonly string[], reconcileSources = true, deadline=Infinity) {
   const known = new Set<string>();
   for (const row of db.prepare('SELECT path FROM ingestion_cursors').iterate()) {
     if (typeof row.path === 'string') known.add(row.path);
@@ -192,9 +203,10 @@ export function importHistory(db: DatabaseSync, paths: readonly string[], reconc
   const result = { files: sources.paths.length, changed: 0, pendingTail: 0,
     committedBytes: 0, finalizedResponses: 0, invalidRows: 0 };
   for (const path of sources.paths) {
+    if (Date.now()>=deadline) break;
     let imported: ReturnType<typeof importFile>;
     try {
-      imported = importFile(db, path, write);
+      imported = importFile(db, path, write,deadline);
     } catch (error) {
       if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 'ENOENT') throw error;
       sources.missing.add(path);

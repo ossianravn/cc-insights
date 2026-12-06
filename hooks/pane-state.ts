@@ -1,4 +1,6 @@
 import type { ComparisonDefinition } from '../core/comparisons';
+import { initialHistory, type HistorySelection } from '../core/history';
+import type { HistoryResult } from '../helper/history-view.mts';
 import { evidenceCount, evidenceObject, evidenceText } from '../core/evidence';
 import { isMetric } from '../core/trend-codec';
 import type { EffortEvidence, Metric, Side, TrendSelection } from '../core/trends';
@@ -18,6 +20,9 @@ type TrendOptions = {
   reasoning?: 'exact' | 'unknown';
 };
 export type PaneState = {
+  pickers: Record<string,{search:string;page:number}>;
+  history: {open:boolean; query:HistorySelection; panel:string; data?:HistoryResult; at?:number;
+    error?:string; scanError?:string; loading?:boolean; root?:string; active?:string; timer?:{cancel:()=>void}};
   node: string; terminal: boolean; shown: boolean; revision: number;
   runningTurn: string | null; runningSince: number | null;
   context: { tokens: number; window: number } | null;
@@ -32,6 +37,8 @@ const day = 86_400_000;
 
 export function newPaneState(): PaneState {
   return {
+    pickers:{},
+    history:{open:false,query:initialHistory(),panel:''},
     node: 'node', terminal: false, shown: false, revision: 0, runningTurn: null, runningSince: null, context: null,
     screen: 'now', location: { view: 'now' }, latest: null, presentation: { status: 'loading' },
     scope: 'main', trend: { days: 14, scope: 'main', evidence: 'verified', metric: 'output' },
