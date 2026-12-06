@@ -1,0 +1,104 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtempSync,writeFileSync,appendFileSync,rmSync,unlinkSync} from 'node:fs'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {calendar,periods,buckets} from '../helper/calendar.mts'
+import {classify,facts,outcome,type Fact} from '../helper/facts.mts'
+import {distribution,measure,turns,components,paired,change} from '../helper/measures.mts'
+import {population} from '../helper/population.mts'
+import {mix} from '../helper/project-analysis.mts'
+import {unusual,events} from '../helper/timeline.mts'
+import {openLedger} from '../helper/ledger.mts'
+import {importHistory} from '../helper/history-import.mts'
+import {explore,replay} from '../helper/explore.mts'
+import {gunzipSync} from 'node:zlib'
+import {render} from '../helper/explore-page.mts'
+const now=Date.parse('2026-12-06T12:00Z'),day=86400000
+const inventory={platform:'win32',sources:[],issues:[],saved:[],unfinished:0,write:0}
+const row=(id:number,extra:Partial<Fact>={})=>({id,model:'m',level:'high',evidence:'observed',scope:'main',
+ session:'s',project:'p',entry:'cli',roots:[],end:now,output:100,tools:[],complete:true,...extra} as Fact)
+test('calendar boundaries, repeated clock hours, custom overlap and date exclusions',()=>{
+ const c=calendar('Europe/Copenhagen')
+ for(const [d,h] of [['2026-03-29',23],['2026-10-25',25]] as const){
+   const r=c.range(d,d);assert.equal(r.end-r.start,h*3600000)
+ }
+ assert.notEqual(c.instant(Date.parse('2026-10-25T00:30Z')),c.instant(Date.parse('2026-10-25T01:30Z')))
+ assert.throws(()=>periods({zone:'UTC',compare:'custom',from:'2026-11-01',through:'2026-11-07'},now,now,now),/before/)
+ assert.notEqual(periods({zone:'UTC',exclude:'2026-03-29'},now,now,now).excluded[0]!.start,
+ periods({zone:'Europe/Copenhagen',exclude:'2026-03-29'},now,now,now).excluded[0]!.start)
+})
+test('recorded levels preserve conflicts, numeric settings, inferred groups and explicit empty focus',()=>{
+ assert.equal(classify({state:'conflict',effort:2,observed:3}).level,'Conflicting')
+ assert.equal(classify({state:'inferred',effort:null,observed:3}).level,'Inferred 3')
+ assert.deepEqual(classify({state:'request_boundary',effort:2,observed:3}),{level:'2',evidence:'verified'})
+ const p=population([row(1)],{level:'max'},now)
+ assert.equal(p.selected[1].length,0);assert.equal(p.both[1].length,1)
+})
+test('weekly values pool individual requests, zero is measured, percentiles interpolate',()=>{
+ const rows=[row(1,{end:now-day,reasoning:0}),row(2,{end:now-day,reasoning:100}),row(3,{reasoning:200}),row(4)]
+ const p=population(rows,{zone:'UTC',view:'trend',unit:'week',stat:'median'},now)
+ const point=render(p,inventory).blocks.find(b=>b.kind==='plot')!.points!.at(-1)!
+ assert.equal(point.value,100);assert.equal(point.n,3)
+ assert.deepEqual(measure(rows,'reasoning').ids,[1,2,3])
+ assert.equal(distribution([100,200]).median,150);assert.equal(distribution([100,200]).p90,190)
+ assert.equal(change(0,1).percent,null)
+ assert.equal(buckets(calendar('UTC').range('2026-12-05','2026-12-08'),true)[0]!.end,'2026-12-06')
+})
+test('components use a common population and paired output uses exact matching rows',()=>{
+ const a=[row(1,{input:10,write:20,read:100,output:70,reasoning:20}),row(2,{input:20,write:40,read:200,output:140}),row(3,{input:null,write:50,read:300,output:200,reasoning:100})]
+ const c=[row(4,{input:8,write:16,read:80,output:56,reasoning:16}),row(5,{input:12,write:24,read:120,output:84})]
+ assert.deepEqual(['input','write','read','output'].map(k=>measure(c.filter(components),k).mean!-measure(a.filter(components),k).mean!),[-5,-10,-50,-35])
+ assert.equal(measure(a,'output').mean,410/3)
+ assert.deepEqual(a.filter(paired).map(r=>r.id),[1,3]);assert.equal(measure(a,'other').mean,75);assert.equal(measure(c,'other').mean,40)
+})
+test('turn membership follows completion, includes prior steps and rejects partial exclusions',()=>{
+ const rows=[0,1,2,3,4].map(i=>row(i,{turn:i<3?'a':'b',step:i%3,finish:now,day:i?'today':'prior',end:i?now:now-day}))
+ const ids=new Set(rows.map(r=>r.id)),read=(d:string[])=>turns(rows,ids,now,now+1,new Set(d))
+ assert.equal(read([]).counts.median,2.5);assert.equal(read([]).counts.p90,2.9)
+ assert.deepEqual(read(['prior']).eligible.map(t=>t.count),[2])
+})
+test('strict unusual-day threshold, zero reference, provisional today and exclusion',()=>{
+ for(const [baseline,n,candidate,expected] of [[100,7,125,false],[100,7,75,false],[100,7,126,true],[100,7,74,true],[100,6,126,null],[0,7,0,false],[0,7,1,true]] as const){
+   const rows=Array.from({length:n+1},(_,i)=>row(i,{end:now-(n-i)*day,output:i===n?candidate:baseline}))
+   const p=population(rows,{zone:'UTC',period:'7'},now)
+   const f=unusual(p).find(x=>x.date===p.dates.today)!
+   assert.equal(f.flagged,expected);assert.equal(f.provisional,true);assert.equal(f.reference.length,n)
+   assert.equal(population([...rows,row(99)],{zone:'UTC',exclude:p.dates.today},now).rows.length,n)
+ }
+})
+test('shared path weights reverse the pooled direction and versions stay contextual',()=>{
+ const many=(n:number,project:string,output:number)=>Array.from({length:n},(_,i)=>row(i,{project,output}))
+ const a=[...many(80,'A',100),...many(20,'B',300),row(101,{project:null})],c=[...many(20,'A',90),...many(80,'B',270)]
+ const m=mix([a,c],'output');assert.deepEqual(m.adjusted,[260,234]);assert.equal(m.lower,2)
+ assert.deepEqual(m.rows.map(rs=>measure(rs,'output').mean),[140,234])
+ assert.equal(events(population([row(1,{version:'1'}),row(2,{version:'2',project:'other'}),row(3,{version:'1'})],{},now)).length,2)
+})
+test('actual importer preserves partial evidence, outcomes, old identities, saved membership and offline replay',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'explore-')),file=join(dir,'fixture.jsonl'),db=openLedger(join(dir,'ledger.sqlite'))
+ t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true})})
+ const tool=(id:string,name:string)=>({type:'tool_use',id,name})
+ const response=(id:number,content?:unknown)=>JSON.stringify({type:'assistant',sessionId:'s',timestamp:new Date(now).toISOString(),effort:'high',
+   message:{id:'m'+id,model:'m',stop_reason:'end_turn',content,usage:{output_tokens:10}}})
+ const result=JSON.stringify({type:'user',sessionId:'s',message:{content:['a','b','c'].map(id=>({type:'tool_result',tool_use_id:id,is_error:id!=='a'}))}})
+ writeFileSync(file,[response(1,[tool('a','Read'),tool('b','Bash')]),response(2,[tool('c','Read')]),response(3,[]),response(4),response(5,[tool('','Read')]),result,''].join('\n'))
+ importHistory(db,[file])
+ const before=facts(db);assert.deepEqual(before.map(r=>r.complete),[true,true,true,false,false])
+ db.exec('DELETE FROM proposal_coverage; UPDATE ingestion_cursors SET parser_version=2')
+ assert.equal(measure(facts(db),'calls').n,0)
+ importHistory(db,[file]);const rows=facts(db)
+ assert.deepEqual(rows.map(r=>r.id),before.map(r=>r.id))
+ assert.equal(measure(rows,'frequency').value,100)
+ assert.equal(measure(rows,'frequency','Read').total,2);assert.equal(measure(rows,'frequency','Bash').total,1)
+ assert.equal(measure(rows,'failure').n,3);assert.equal(measure(rows,'failure').total,2)
+ assert.equal(outcome('denied','reported_error'),'denied');assert.equal(outcome('execution_error','reported_error'),'execution_error')
+ assert.equal(outcome('succeeded','reported_error'),'conflict');assert.equal(outcome(),'unresolved')
+ const saved=explore(db,{operation:'save',zone:'UTC',period:'all',view:'summary'})
+ appendFileSync(file,response(6,[])+'\n');importHistory(db,[file]);unlinkSync(file)
+ assert.equal(facts(db).length,6)
+ const reopened=explore(db,{open:saved.selection.snapshot!});assert.equal(reopened.revision,saved.revision)
+ const bytes=db.prepare('SELECT payload FROM investigations').get()!.payload as Uint8Array
+ const archive=JSON.parse(gunzipSync(bytes).toString())
+ assert.deepEqual(replay(archive).counts,[0,5])
+ archive.data.all[0].output=999;assert.throws(()=>replay(archive),/fingerprint/)
+})

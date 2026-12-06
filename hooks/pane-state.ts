@@ -20,6 +20,8 @@ type TrendOptions = {
   reasoning?: 'exact' | 'unknown';
 };
 export type PaneState = {
+  explore?:import('./explore-runtime').Explorer;
+  refreshExplore?:()=>Promise<void>;
   pickers: Record<string,{search:string;page:number}>;
   history: {open:boolean; query:HistorySelection; panel:string; data?:HistoryResult; at?:number;
     error?:string; scanError?:string; loading?:boolean; root?:string; active?:string; timer?:{cancel:()=>void}};

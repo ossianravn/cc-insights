@@ -181,7 +181,7 @@ test('Desktop draws the Insights pane without scroll data', async () => {
     props: { title: 'Insights', isFocused: true, bodyColumns: 45, placement: 'dock' },
     viewport: { columns: 45, rows: 35, isFullscreen: true },
   });
-  assert.match(renderedText(tree), /Insights[\s\S]*Session[\s\S]*Trends[\s\S]*Loading recorded usage/);
+  assert.match(renderedText(tree), /Explore[\s\S]*This conversation[\s\S]*Settings[\s\S]*Reading local Claude Code history/);
 });
 
 test('the comparison pane labels different known token denominators and effort coverage', () => {

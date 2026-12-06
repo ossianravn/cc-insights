@@ -51,6 +51,7 @@ function followsCapture(state: PaneState) {
 }
 
 export async function refreshVisible($: EngineInterface, state: PaneState) {
+  if(state.refreshExplore){if(state.shown)await state.refreshExplore();return}
   if (state.history.open) {
     if (state.shown&&!state.history.loading) void loadHistory($,state);
     return;

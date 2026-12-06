@@ -23,6 +23,8 @@ export type StepObservation = {
   stopReason: string | null;
   usage: TokenUsage | null;
   proposedTools: string[];
+  proposalNames?: string[];
+  proposalsComplete?: boolean;
   diagnostics?: StepDiagnostics;
 };
 
@@ -36,6 +38,7 @@ export type TurnObservation = {
 };
 
 export type ToolObservation = {
+  ran?: boolean;
   kind: 'tool';
   turnId: string | null;
   agentId: string | null;

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import {explore,replay} from './explore.mts';
 import { scan } from './discovery.mts';
 import { history,replayHistory } from './history-view.mts';
 import { initialHistory } from '../core/history.ts';
@@ -60,12 +61,14 @@ function readJson(path?: string): unknown {
 }
 
 const ledgerOperations = new Set([
+  'explore',
   'append', 'report', 'enrich-reasoning', 'enrich-session', 'view', 'export', 'export-csv', 'import', 'import-status', 'changes', 'request',
   'compare', 'save-comparison', 'export-comparison', 'export-selection', 'list-comparisons',
   'capture', 'capture-status', 'scan', 'tick', 'history', 'export-history',
 ]);
 
 async function main([operation, operand, ...args]: string[]) {
+  if(operation==='replay-investigation'){writeJson(replay(readJson(operand) as Parameters<typeof replay>[0]));return}
   if (operation==='replay-history') {
     const result=replayHistory(readJson(operand) as ReturnType<typeof history>);
     writeJson(result);
@@ -90,6 +93,7 @@ async function main([operation, operand, ...args]: string[]) {
   const importPaths = operation === 'import' ? importInputs(operand, args) : [];
   const db = openLedger(path);
   try {
+    if(operation==='explore'){writeJson(explore(db,(operand?readJson(operand==='-'?undefined:operand):{}) as Record<string,string>));return}
     if (operation === 'history' || operation === 'export-history') {
       const query={...initialHistory(),...(operand==='-'?readJson():operand?readJson(operand):{}) as object};
       const result=history(db,query,operation==='export-history');

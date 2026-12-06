@@ -1,0 +1,22 @@
+// Wire format shared by the native pane and the local analysis helper.
+export type Picked=Record<string,string>
+export type Point={date:string,end:string,value:number|null,n:number}
+export type Block={
+ kind:'heading'|'text'|'note'|'button'|'select'|'input'|'row'|'plot'
+ label:string; set?:Picked; key?:string; value?:string; options?:{label:string,value:string}[]
+ cells?:string[]; points?:Point[]; selected?:string
+}
+export type Page={selection:Picked,blocks:Block[],revision:string,at:number,notice?:string}
+export const routes:Record<string,string>={
+ levels:'Reasoning and output',tokens:'Token consumption',tools:'Tools and working behaviour',
+ changes:'Changes and updates',projects:'Differences across projects'
+}
+export const labels:Record<string,string>={
+ output:'Output tokens',reasoning:'Reported reasoning tokens',processed:'Processed tokens',
+ input:'Uncached input',write:'Cache creation',read:'Cache reads',other:'Other output',
+ calls:'Requested calls',frequency:'Calls per 100 requests',completed:'Completed calls',
+ failure:'Recorded failure rate (%)',duration:'Request seconds',turns:'Requests per recorded turn',turnTime:'Turn seconds',
+ toolTime:'Tool seconds',count:'Model requests'
+}
+export const outcomes=['succeeded','reported_error','execution_error','denied','unresolved','conflict']
+export const explain='Claude Code can call the model several times for one instruction. Each recorded final response counts as a model request, including steps that ask to use tools.'

@@ -108,6 +108,13 @@ export function historyWriter(db: DatabaseSync) {
     WHERE transcript_tool_results.outcome <> excluded.outcome
   `);
 
+  const coverage = db.prepare(`INSERT INTO proposal_coverage VALUES(?,?,?)
+    ON CONFLICT(response_id) DO UPDATE SET complete=min(complete,excluded.complete),
+    entrypoint=coalesce(entrypoint,excluded.entrypoint)`);
+  const disagreement = db.prepare('SELECT name FROM transcript_tool_proposals WHERE response_id=? AND tool_use_id=?');
+  const fragment = db.prepare(`INSERT INTO proposal_fragments VALUES(?,?,?,0)
+    ON CONFLICT(response_id,record_key) DO UPDATE SET conflict=max(conflict,signature<>excluded.signature)
+    RETURNING conflict`);
   return (record: HistoryRecord, path: string) => {
     if (record.kind === 'tools') {
       ensureSession.run(record.sessionId, null);
@@ -159,7 +166,15 @@ export function historyWriter(db: DatabaseSync) {
     if (record.sessionId === record.ownerSessionId) addOrigin.run(saved.id, record.sessionId, path);
     if (newEffort !== null) addEffort.run(saved.id, newEffort);
     if (verifiedTranscriptEffort(record)) verifyEffort.run(saved.id);
-    for (const tool of record.proposals) addProposal.run(saved.id, tool.id, tool.name);
+    let complete = !!record.completeTools;
+    if (record.sourceRecordId && fragment.get(saved.id,record.sourceRecordId,
+      JSON.stringify(record.proposals.map(t=>[t.id,t.name]).sort()))?.conflict) complete=false;
+    for (const tool of record.proposals) {
+      const prior=disagreement.get(saved.id,tool.id);
+      if (prior && prior.name!==tool.name) complete=false;
+      addProposal.run(saved.id, tool.id, tool.name);
+    }
+    coverage.run(saved.id,+complete,record.entrypoint);
     return existingStop === null && stop !== null ? 1 : 0;
   };
 }

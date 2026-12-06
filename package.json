@@ -1,6 +1,6 @@
 {
   "name": "cc-insights",
-  "version": "0.6.4",
+  "version": "0.7.1",
   "private": true,
   "type": "module",
   "engines": { "node": ">=24" },
@@ -14,7 +14,7 @@
     "hooks/"
   ],
   "scripts": {
-    "test": "node --test tests/capture.test.mts tests/history.test.mts tests/overview.test.mts tests/ledger.test.mts tests/phase-e.test.mts tests/reasoning.test.mts tests/views.test.mts",
+    "test": "node --test tests/explore.test.mts tests/capture.test.mts tests/history.test.mts tests/overview.test.mts tests/ledger.test.mts tests/phase-e.test.mts tests/reasoning.test.mts tests/views.test.mts",
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {

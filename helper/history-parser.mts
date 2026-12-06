@@ -2,7 +2,7 @@ import type { TokenUsage } from '../core/observations.ts';
 import { isObject } from './protocol.mts';
 import { metadataText, reportedUsage, transcriptProposals } from './transcript-schema.mts';
 
-export const transcriptParserVersion = 2;
+export const transcriptParserVersion = 3;
 type Scope = 'main' | 'subagent' | 'unknown';
 
 export type HistoryResponse = {
@@ -25,6 +25,7 @@ export type HistoryResponse = {
   stopReason: string | null;
   usage: TokenUsage;
   invalidReasoning: boolean;
+  completeTools?: boolean;
   proposals: { id: string; name: string | null }[];
 };
 
@@ -59,6 +60,9 @@ function response(row: Record<string, unknown>, message: Record<string, unknown>
   const agentId = metadataText(row.agentId);
   const timestamp = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : Number.NaN;
   const scope = row.isSidechain === true || agentId !== null ? 'subagent' : row.isSidechain === false ? 'main' : 'unknown';
+  const tools = transcriptProposals(message.content);
+  const completeTools = Array.isArray(message.content) && !tools.invalidId &&
+    message.content.every(b => isObject(b) && !!metadataText(b.type));
   return {
     kind: 'response', sessionId, ownerSessionId: requestSessionId ?? sessionId, explicitOwner: requestSessionId !== null,
     agentId, scope, entrypoint: metadataText(row.entrypoint), messageId, providerRequestId: metadataText(row.requestId),
@@ -66,7 +70,7 @@ function response(row: Record<string, unknown>, message: Record<string, unknown>
     requestedModel: metadataText(row.requestedModel), reportedModel,
     effort: recordedEffort(row.effort), observedAt: Number.isSafeInteger(timestamp) && timestamp >= 0 ? timestamp : null,
     stopReason: metadataText(message.stop_reason), ...reportedUsage(message.usage),
-    proposals: transcriptProposals(message.content).proposals,
+    proposals: tools.proposals, completeTools,
   };
 }
 

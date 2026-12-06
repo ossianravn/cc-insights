@@ -1,0 +1,139 @@
+import {createHash,randomUUID} from 'node:crypto'
+import {gzipSync,gunzipSync} from 'node:zlib'
+import {readFileSync,writeFileSync,renameSync,mkdirSync} from 'node:fs'
+import {dirname,join} from 'node:path'
+import type {DatabaseSync} from 'node:sqlite'
+import type {Picked,Page} from '../core/explore.ts'
+import {transaction,databasePath} from './ledger.mts'
+import {sources} from './discovery.mts'
+import {facts,turnSupport,type Fact} from './facts.mts'
+import {population} from './population.mts'
+import {render,type Inventory} from './explore-page.mts'
+import {calendar} from './calendar.mts'
+type Data={revision:string,at:number,all:Fact[],support:Fact[],inventory:Inventory}
+const hash=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex')
+function read(db:DatabaseSync):Data{
+ const file=db.location?.()
+ const cache=file?join(dirname(file),'explore-v4.cache'):null
+ let dirty=false
+ const data=transaction(db,()=>{
+   const revision=String(db.prepare("SELECT id||'-'||n rev FROM explore_revision").get()!.rev)
+   let all:Fact[]|undefined
+   if(cache)try{
+     const buf=readFileSync(cache),i=buf.indexOf(10)
+     if(buf.subarray(0,i).toString()===revision){
+       const body=buf.subarray(i+1)
+       all=[]
+       for(let pos=0;pos<body.length;){
+         const size=body.readUInt32LE(pos)
+         all.push(...JSON.parse(gunzipSync(body.subarray(pos+4,pos+4+size)).toString()))
+         pos+=4+size
+       }
+     }
+   }catch{all=undefined}
+   if(!all){all=facts(db);dirty=true}
+   const inventory={sources:sources(db).map(s=>({...s,processed:db.prepare(`SELECT count(*) n FROM history_files f
+     JOIN ingestion_cursors c ON c.path=f.path JOIN history_sources h ON h.root=f.root AND h.pass=f.pass
+     WHERE f.root=? AND c.status IN ('complete','partial')`).get(s.root!)!.n})),platform:process.platform,
+    write:Number(db.prepare('SELECT max(last_write_at) t FROM capture_state').get()!.t),
+    issues:db.prepare('SELECT root,path,issue FROM history_files WHERE issue IS NOT NULL ORDER BY path').all(),
+    saved:db.prepare('SELECT id,title,created,parent FROM investigations ORDER BY created DESC').all(),
+    unfinished:Number(db.prepare('SELECT count(*) n FROM transcript_responses WHERE stop_reason IS NULL').get()!.n)}
+   return {revision,at:Date.now(),all,support:turnSupport(db,all),inventory}
+ },'read')
+ if(cache&&dirty)try{
+   const tmp=cache+'.'+randomUUID()
+   const chunks=[Buffer.from(data.revision+'\n')]
+   for(let i=0;i<data.all.length;i+=1000){
+     const bytes=gzipSync(JSON.stringify(data.all.slice(i,i+1000)),{level:1})
+     const size=Buffer.alloc(4);size.writeUInt32LE(bytes.length)
+     chunks.push(size,bytes)
+   }
+   writeFileSync(tmp,Buffer.concat(chunks),{mode:0o600})
+   renameSync(tmp,cache)
+ }catch{/* Optional acceleration only. */}
+ return data
+}
+function compute(data:Data,selection:Picked){
+ const p=population(data.all,selection,data.at,data.support)
+ const {blocks,audit}=render(p,data.inventory)
+ return {selection:p.q,blocks,audit,dates:p.dates,members:p.selected.map(rs=>rs.map(r=>r.id))}
+}
+export function snapshot(data:Data,q:Picked){
+ const result=compute(data,q)
+ const evidence=analyses(data,result.selection)
+ const body={method:'explore/1',data,result,evidence}
+ return {...body,fingerprint:hash(body)}
+}
+function analyses(data:Data,q:Picked){
+ const views=['levels','trend','tokens','tools','outcomes','timing','projects','origins','changes',...(q.date?['day']:[])]
+ return Object.fromEntries(views.map(view=>{
+   const r=compute(data,{...q,view,detail:'',page:'0'})
+   return [view,r.audit]
+ }))
+}
+type Saved=ReturnType<typeof snapshot>
+export function replay(s:Saved){
+ const {fingerprint,...body}=s
+ if(hash(body)!==fingerprint)throw Error('The saved evidence fingerprint does not match.')
+ const actual=compute(s.data,s.result.selection)
+ if(hash(actual)!==hash(s.result))throw Error('The replay differs from the saved result.')
+ if(hash(analyses(s.data,s.result.selection))!==hash(s.evidence))throw Error('Supporting analyses differ.')
+ return {matches:true,fingerprint,revision:s.data.revision,counts:actual.members.map(x=>x.length)}
+}
+function calculate(db:DatabaseSync,input:Picked):Page{
+ let {operation,expected,open,...q}=input
+ let id=open||q.snapshot||'',notice=''
+ const load=(key:string)=>{
+   const row=db.prepare('SELECT payload FROM investigations WHERE id=?').get(key)
+   if(!row)throw Error('Saved investigation unavailable.')
+   return JSON.parse(gunzipSync(row.payload as Uint8Array).toString()) as Saved
+ }
+ let saved=id?load(id):undefined
+ if(open&&saved)q={...saved.result.selection,snapshot:id}
+ if(operation==='update'){q={...q,parent:id,snapshot:''};id='';saved=undefined}
+ const data=saved?.data??read(db)
+ if(operation==='save'||operation==='update'){
+   if(operation==='save'&&expected&&expected!==data.revision)throw Error('History changed. Refresh and review before saving.')
+   const title=q.title?.trim()||'Investigation'
+   const s=snapshot(data,{...q,snapshot:'',title})
+   id=randomUUID()
+   db.prepare('INSERT INTO investigations VALUES(?,?,?,?,?)').run(id,title,Date.now(),q.parent||null,gzipSync(JSON.stringify(s),{level:1}))
+   notice='Saved '+title
+ }
+ if(operation==='export'){
+   if(!saved)throw Error('Save an investigation first.')
+   const dir=join(dirname(databasePath()),'exports')
+   mkdirSync(dir,{recursive:true})
+   const base=join(dir,'investigation-'+randomUUID())
+   writeFileSync(base+'.json',JSON.stringify(saved),{flag:'wx',mode:0o600})
+   writeFileSync(base+'.txt',[saved.result.selection.title,saved.fingerprint,...saved.result.blocks.map(b=>
+     [b.label,...b.cells??[],b.value??''].join('  '))].join('\n'),{flag:'wx',mode:0o600})
+   notice='Local JSON and text saved at '+base
+ }
+ const result=compute(data,{...q,snapshot:id})
+ return {selection:result.selection,blocks:result.blocks,revision:data.revision,at:data.at,notice}
+}
+
+// Only cache read-only pages within the same data revision and calendar day.
+export function explore(db:DatabaseSync,input:Picked):Page{
+ if(input.operation||input.open||input.snapshot||['settings','saved','changes'].includes(input.view||''))return calculate(db,input)
+ const zone=input.zone||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'
+ const {expected,...selection}=input
+ const stamp=transaction(db,()=>({
+   version:'0.7.1',rev:db.prepare('SELECT * FROM explore_revision').get(),
+   status:sources(db).map(s=>[!!s.pending,!!s.requested,s.issues]),
+   today:calendar(zone).day(Date.now()),selection
+ }),'read')
+ const key=hash(stamp)
+ const hit=db.prepare('SELECT payload FROM explore_pages WHERE key=?').get(key)
+ if(hit)return JSON.parse(String(hit.payload))
+ const page=calculate(db,input)
+ if(page.revision===String(stamp.rev!.id)+'-'+stamp.rev!.n){
+   try{transaction(db,()=>{
+     db.prepare('INSERT OR REPLACE INTO explore_pages VALUES(?,?)').run(key,JSON.stringify(page))
+     db.exec('DELETE FROM explore_pages WHERE rowid NOT IN (SELECT rowid FROM explore_pages ORDER BY rowid DESC LIMIT 32)')
+   })}catch{/* A busy writer must not hide a valid result. */}
+ }
+ return page
+}

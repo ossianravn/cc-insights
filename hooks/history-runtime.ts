@@ -48,6 +48,8 @@ export function scheduleHistory($:EngineInterface,state:PaneState,delay=0,force=
       h.scanError=undefined;
     } catch(error) { h.scanError=String(error).slice(0,200); }
     if (!h.timer) scheduleHistory($,state,busy?180:h.scanError?5000:60000);
+    if(state.shown&&state.refreshExplore&&(!busy||Date.now()-(state.explore?.page?.at??0)>15000))
+      await state.refreshExplore();
     if (state.shown && h.open && !h.loading && (!busy || Date.now()-(h.at??0)>4000)) await loadHistory($,state);
     else if (state.shown && h.open) $.ui.invalidate('ui.render');
   });

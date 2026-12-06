@@ -1,3 +1,4 @@
+import {mkdirSync,writeFileSync} from 'node:fs';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 const [exe,debug,checkout]=process.argv.slice(2);
@@ -29,7 +30,7 @@ async function* setup() {
       finishSlash({ subtype: packet.subtype, is_error: packet.is_error });
     }
   });
-  const deadline = setTimeout(() => child.kill(), 45000);
+  const deadline = setTimeout(() => child.kill(), 360000);
   child.stderr.resume();
   const interrupted = new Promise((_, reject) => child.once('exit', () => reject(new Error('Engine exited before replying.'))));
   const ask = (...args) => Promise.race([response(...args), interrupted]);
@@ -43,24 +44,41 @@ async function* setup() {
       viewport: { columns: 45, rows: 35, isFullscreen: true },
     });
     yield JSON.stringify({ attachment: attached.subtype, payload: attached.response, error: attached.error });
-    for (const [view,headings] of [['history',['View requests','Sources','Daily mean']]]) {
+    for (const [view,headings] of [['history',['Explore','Settings']]]) {
       const slash = new Promise(resolve => { finishSlash = resolve; });
       send({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: '/cc-insights ' + view }] }, parent_tool_use_id: null });
       const result = await Promise.race([slash, interrupted]);
       if (result.is_error) throw Error(view + ' command failed: ' + result.subtype);
-      for (const [columns,press,expected] of [[45,'Filters','Daily mean'],[45,'Next','Find project'],
-          [80,'Previous','Page 2 of'],[80,'Close Filters','Page 1 of'],[45,null,'Daily mean']]) {
+      const journey=[
+        ['Filters','What changed?'],['Next','Find project'],['Back','Page 2 of'],
+        ['Compare thinking levels','What changed?'],['Inspect Xhigh','View evidence'],
+        ['Investigate this day','Median is the middle'],['~cumulative','Largest contributors'],
+        ['Open historical conversation','Original identifiers'],['Back','Full conversation'],['Back','Original identifiers'],
+        ['Compare without this day','Largest contributors'],['Back','Excluded days'],['Explore','Largest contributors'],
+        ['Token consumption','What changed?'],['~measured  >','Contributions to the change'],['Back','Contributing'],['Explore','Recorded totals'],
+        ['Tools and working behaviour','What changed?'],['Inspect Read','Show all tools'],['Tool outcomes','Daily frequency'],
+        ['Explore','Recorded failures'],['Changes and updates','What changed?'],['~Inspect observation (','Latest recorded assignment'],
+        ['Explore','Observation evidence'],
+        ['Differences across projects','What changed?'],['Explore','Same recent project mix'],['This conversation','Explore'],
+        ['Settings','No active turn'],['Explore','Scan now or retry'],['Summary and save','Explore'],
+        ['Save investigation','What affects the comparison?'],['Export saved JSON and text','Saved evidence'],
+        ['Saved investigations','Local JSON and text'],['~Investigation /','Saved investigations'],[null,'Saved evidence']
+      ];
+      const dir='.probe/native-'+(process.env.PROBE_WIDTH||45);
+      mkdirSync(dir,{recursive:true});
+      for (const [index,[press,expected]] of journey.entries()) {
+        const columns=Number(process.env.PROBE_WIDTH||45);
         const rendered = await ask('ui_render', {
           surface, client_id: 'insights-probe', component: 'Pane', instance_id: 'insights-usage',
           plugin: 'cc-insights', viewport: { columns, rows: 35, isFullscreen: true },
           props: { title: 'Insights', isFocused: true, bodyColumns: columns, placement: 'dock' },
         });
         const tree = JSON.stringify(rendered.response?.tree ?? null);
-        yield JSON.stringify({page:tree.match(/Page \d+ of \d+/)?.[0]});
+        writeFileSync(dir+'/'+index+'.json',tree);
         const missing = headings.filter(heading => !tree.includes(heading));
         if(!tree.includes(expected)) missing.push(expected);
-        if(!press&&tree.includes('Find project')) missing.push('closed filters');
-        if (surface === 'desktop' && !tree.includes('<svg')) missing.push('SVG trend chart');
+
+        if (index===5 && surface === 'desktop' && !tree.includes('<svg')) missing.push('SVG trend chart');
         yield JSON.stringify({ opus:tree.includes("claude-opus-5-5"), view, columns, render: rendered.subtype, missing, productTree: rendered.response?.tree?.type });
         if (missing.length) {
           if (tree.length < 450) yield JSON.stringify(rendered).slice(0,450);
@@ -68,12 +86,15 @@ async function* setup() {
           process.exitCode = 1;
         }
         if(press) {
-          const handle=Number(tree.match(new RegExp('"label":"'+press+'"[^}]*},"press":\\{[^}]*"handle":(\\d+)'))?.[1]);
+          const nodes=[];
+          function visit(x){if(x&&typeof x==='object'){if(x.press?.handle)nodes.push(x);for(const v of Object.values(x))visit(v)}}
+          visit(rendered.response?.tree);
+          const handle=nodes.find(x=>press.startsWith('~')?JSON.stringify(x).includes(press.slice(1)):JSON.stringify(x).includes('"label":"'+press+'"'))?.press.handle;
           if(!handle) throw Error('Missing button '+press);
           const clicked=await ask('ui_press',{surface,client_id:'insights-probe',plugin:'cc-insights',handle});
           if(!clicked.response?.handled) throw Error('Press failed '+press);
           yield 'Pressed '+press+' '+clicked.response.element;
-          await new Promise(resolve=>setTimeout(resolve,200));
+          await new Promise(resolve=>setTimeout(resolve,400));
         }
       }
     }

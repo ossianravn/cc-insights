@@ -17,6 +17,11 @@ const migrations = [
   { version: 5, file: new URL('../db/migrations/005-collection-evidence.sql', import.meta.url) },
   { version: 6, file: new URL('../db/migrations/006-collection-lifecycle.sql', import.meta.url) },
   { version: 7, file: new URL('../db/migrations/007-discovery.sql', import.meta.url) },
+  { version: 8, file: new URL('../db/migrations/008-explore.sql', import.meta.url) },
+  { version: 9, file: new URL('../db/migrations/009-cache.sql', import.meta.url) },
+  { version: 10, file: new URL('../db/migrations/010-native-proposals.sql', import.meta.url) },
+  { version: 11, file: new URL('../db/migrations/011-pages.sql', import.meta.url) },
+  { version: 12, file: new URL('../db/migrations/012-execution.sql', import.meta.url) },
 ];
 
 export function databasePath(): string {
@@ -111,6 +116,12 @@ function insertObservation(db: DatabaseSync, sessionId: string, event: Observati
         usage?.cacheRead ?? null, usage?.cacheWrite ?? null, usage?.output ?? null,
         usage?.reasoning ?? null, JSON.stringify(event.proposedTools),
       );
+      if(event.proposalNames&&event.stopReason!==null){
+        db.prepare(`INSERT OR IGNORE INTO native_proposals SELECT id,?,? FROM model_steps
+          WHERE session_id=? AND turn_id=? AND agent_key=? AND step_index=?`).run(
+          JSON.stringify(event.proposalNames),Number(event.proposalsComplete===true&&event.proposalNames.length===event.proposedTools.length),
+          sessionId,event.turnId,event.agentId??'',event.index)
+      }
       if (event.observedEffort !== undefined || event.effortSource !== undefined) {
         db.prepare(`
           INSERT INTO native_effort_evidence (native_id, observed_effort, source)
@@ -135,6 +146,8 @@ function insertObservation(db: DatabaseSync, sessionId: string, event: Observati
         sessionId, event.toolUseId, event.turnId, event.agentId, event.name,
         event.outcome, event.startedAt, event.endedAt,
       );
+      if(event.ran!==undefined)db.prepare('INSERT OR IGNORE INTO execution_stage VALUES(?,?,?)')
+        .run(sessionId,event.toolUseId,+event.ran);
   }
 }
 

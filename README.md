@@ -1,6 +1,6 @@
 # Claude Code Insights
 
-Claude Code Insights automatically indexes local conversation history across projects. Open History to see how tokens per request, tool outcomes and timing change by model and thinking level. Collection continues with the pane closed.
+Claude Code Insights automatically indexes local conversation history across projects. Open Explore to see how tokens per request, tool outcomes and timing change by model and thinking level. Collection continues with the pane closed.
 
 ## Install
 
@@ -13,18 +13,21 @@ claude plugin marketplace add ossianravn/cc-insights
 claude plugin install cc-insights@cc-insights-dev --scope user
 ```
 
-Restart Claude Code or open a new local Desktop Code session in any project. Run `/cc-insights` to open History. If upgrading a project-only installation, verify user enablement with `claude plugin list`, then run `claude plugin uninstall cc-insights@cc-insights-dev --scope local --keep-data` from that project. Keep local scope for isolated development.
+Restart Claude Code or open a new local Desktop Code session in any project. Run `/cc-insights` to open Explore. If upgrading a project-only installation, verify user enablement with `claude plugin list`, then run `claude plugin uninstall cc-insights@cc-insights-dev --scope local --keep-data` from that project. Keep local scope for isolated development.
 
 Make `node` available to the Claude Code process. If the launcher uses a different path, set `CC_INSIGHTS_NODE` to the absolute path of the Node executable in the environment that launches it. [Node.js SQLite API](https://nodejs.org/download/release/latest-v24.x/docs/api/sqlite.html)
 
 ## Use the pane
 
-History starts with the last 30 UTC calendar days across projects. It uses your selected model or the most frequent model. The model list includes older models with zero requests in the interval. Choose **All retained dates** to see older usage. Each thinking group shows its mean and how many requests supplied that measurement. Observed settings can differ from the effective setting. Missing values leave gaps. Zero counts as a measurement.
+**Explore** compares the last 30 calendar days with the preceding 30. The first selection uses your busiest recent model and its most common known thinking level. Check the dates and time zone above the comparison. Use **Filters** to focus on a project, source or agent. Open the measured count below a value to inspect both sets of requests.
 
-Use **View requests** to select a group and date, then open a receipt. **Compare previous period** adds an equal interval. **Changes** can split the interval at an observation. Export a comparison and run `node helper/main.mts replay-history <export.json>` to recompute its groups offline. The separate Trends screen retains the older comparison workflow.
-
-- Session shows the latest request, the main turn, conversation totals by scope, and recent requests. Select a request to see input, cache, exact reasoning evidence, and tool outcomes. The capture indicator shows delivery and import status.
-- Trends defaults to the current 14 calendar days and the preceding 14, with one model and verified thinking level on the main thread. Select a thinking level or a chart point to see its contributing requests. Filters also offers an observed-thinking analysis and comparison saving.
+- **Reasoning and output** compares recorded levels. Choose a level, a daily or weekly interval and an average or median. Inspect a date to see the largest requests and compare without that day.
+- **Token consumption** separates uncached input, cache creation, cache reads and output. The component comparison uses requests with all four counts.
+- **Tools and working behaviour** shows requests for each tool per 100 model requests with complete tool lists. Open outcomes to distinguish reported errors, execution failures, denials and unknown results.
+- **Changes and updates** shows observations and unusual days. A nearby version or setting change alone cannot establish a cause.
+- **Differences across projects** compares all work, paths measured in both periods and both periods weighted by the recent project mix.
+- **This conversation** follows the active conversation. Opening an older conversation from a request keeps it separate. **Back** restores the previous investigation.
+- **Settings** shows local sources, import issues, time zone, coverage help and backup controls. A new installation uses the local calendar where available. Migrated UTC choices keep UTC.
 - Run `/insights-probe` for persistence diagnostics. Run `node helper/main.mts report [session-id]` for totals or `node helper/main.mts export [session-id]` for versioned JSONL request records.
 
 ## Build and validate from source
@@ -47,13 +50,15 @@ In Claude Code, `/cc-insights enrich` uses the active conversation's transcript 
 
 ## Explain changes and compare periods
 
-Open `/cc-insights trends` for date ranges, per-request means, and sample coverage. Use the chart selector to inspect individual requests in sparse histories or buckets in longer histories. Open a change to see its observed evidence and compare the periods around it. `/cc-insights changes` and `/cc-insights requests` still open their histories directly.
+Run `/cc-insights` for Explore. The history and trends aliases open the same selection. The session, settings, changes and requests arguments open those destinations directly.
 
-Save the current comparison from Filters. A comparison's request drilldowns use the same cohort, including any selected metric or point. Export selected requests from the drilldown to a JSON file in the ledger's `exports` folder. Use `replay-comparison` to reproduce a saved comparison export without the live ledger. [Comparison definitions and commands](docs/phase-e.md)
+Use **Summary and save** to title a local investigation. Reopen it from **Saved investigations**, export its JSON and readable text, or refresh as a new revision. The JSON contains a full local metadata snapshot, including other projects, paths and identifiers. Treat it as private. Run `node helper/main.mts replay-investigation <file.json>` offline to verify its fingerprint and recompute the results.
+
+Earlier files keep their original methods. Use `replay-history` for history exports and `list-comparisons`, `export-comparison` and `replay-comparison` for older saved comparisons. [Measurement rules and limitations](docs/explore.md)
 
 ## Import and keep history
 
-Normal startup schedules indexing even with the pane closed. **Sources** shows progress, problems, the last completed pass and an action to scan again. Keep Windows and WSL separate. Each installation uses its own local transcript folders and SQLite database. Add another folder on the same operating system under **Sources** or set `CC_INSIGHTS_ROOTS` using the platform path separator. Registered roots persist in the database. Matching response IDs count once. Source filters rely on recorded transcript links and can omit unlinked native requests.
+Normal startup schedules indexing even with the pane closed. **Settings** shows progress, problems, the last completed pass and an action to scan again. Keep Windows and WSL separate. Each installation uses its own local transcript folders and SQLite database. Add another folder on the same operating system under **Settings** or set `CC_INSIGHTS_ROOTS` using the platform path separator. Registered roots persist in the database. Matching response IDs count once. Source filters rely on recorded transcript links and can omit unlinked native requests.
 
 Under **Filters**, type part of a project path to narrow a long list, or use **Next** and **Previous**. The current selection stays available while you search.
 

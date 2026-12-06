@@ -1,0 +1,61 @@
+import type {Block,Picked} from '../core/explore.ts'
+import {labels} from '../core/explore.ts'
+import type {Fact} from './facts.mts'
+import {change,measure} from './measures.mts'
+export const fmt=(v:number|null,d=2)=>v==null?'No data':v.toLocaleString('en-US',{maximumFractionDigits:d})
+export const sign=(v:number|null,d=2)=>v==null?'-':(v>0?'+':'')+fmt(v,d)
+export const cap=(s:string)=>s.replace(/^./,c=>c.toUpperCase())
+export function diff(a:number|null,b:number|null,rate=false){
+ const c=change(a,b)
+ return c.delta==null?'-':rate?sign(c.delta)+' pp':c.percent==null?sign(c.delta)+' (from zero)':sign(c.percent,1)+'%'
+}
+export type Pair=readonly [Fact[],Fact[]]
+export function builder(q:Picked){
+ const blocks:Block[]=[],details:Block[]=[],audit:Record<string,unknown>={}
+ const sides=q.view==='day'?['Rest','Day']:['session','conversation'].includes(q.view!)?['Rest','Slice']:q.view==='event'?['Before','After']:['Earlier','Recent']
+ const single=q.compare==='off'&&sides[0]==='Earlier'
+ const add=(kind:Block['kind'],label:string,more:Partial<Block>={})=>{blocks.push({kind,label,...more})}
+ const title=(s:string)=>add('heading',s),text=(s:string)=>add('text',s),note=(s:string)=>add('note',s)
+ const go=(s:string,view:string,set:Picked={})=>add('button',s,{set:{page:'0',view,...set}})
+ const input=(label:string,key:string,value=q[key]||'')=>add('input',label,{key,value})
+ const pick=(label:string,key:string,items:string[][],value=q[key]||'')=>add('select',label,{key,value,options:items.map(([v,l])=>({value:v!,label:l??v!}))})
+ const row=(label:string,a:number|null,b:number|null,rate=false,d=2)=>add('row',label,{cells:single?['Recent '+fmt(b,d)]:[sides[0]+' '+fmt(a,d),sides[1]+' '+fmt(b,d),'Change '+diff(a,b,rate)]})
+ const metric=(pair:Pair,k:string,label=labels[k]!,name='',total=false)=>{
+   const [a,b]=[measure(pair[0],k,name),measure(pair[1],k,name)]
+   audit[label]={earlier:a,recent:b,change:change(total?a.total:a.value,total?b.total:b.value)}
+   if(q.detail===label){
+     const start=blocks.length
+     for(const [period,m] of [['Earlier',a],['Recent',b]] as const){
+       if(period==='Earlier'&&single)continue
+       const i=period==='Earlier'?0:1
+       title(sides[i]+' / '+label)
+       text(fmt(m.covered)+' of '+fmt(m.selected)+' requests contributed. Numerator '+fmt(m.total,6)+' across '+fmt(m.n)+' '+m.denominatorUnit+'.')
+       note((total?'Total':m.statistic)+' / '+String((total?m.total:m.value)??'unavailable')+' '+m.unit)
+       if(m.invocations.length)note(fmt(m.invocations.length)+' contributing calls in '+fmt(new Set(m.invocations.map(x=>x[0])).size)+' distinct requests.')
+       note('Missing '+m.missing+' / conflicting '+m.conflict+' / invalid '+m.invalid)
+       records(pair[i],new Set(m.ids),'Contributing')
+     }
+     details.push(...blocks.splice(start))
+   }else{
+     row(label,total?a.total:a.value,total?b.total:b.value,k==='failure',['processed','output','reasoning','read','write','input'].includes(k)?0:2)
+     go((single?'':fmt(a.covered)+'/'+fmt(a.selected)+' then ')+fmt(b.covered)+'/'+fmt(b.selected)+' measured  >',q.view!,{detail:label,page:q.page||'0',recordPage:'0'})
+   }
+   return [a,b] as const
+ }
+ function page<T>(items:T[],size=10,key='page'){
+   const n=Math.min(Math.max(0,Number(q[key])||0),Math.max(0,Math.ceil(items.length/size)-1))
+   if(items.length>size){
+     note('Page '+(n+1)+' of '+Math.ceil(items.length/size))
+     if(n)go('Previous',q.view!,{page:q.page||'0',[key]:String(n-1)})
+     if((n+1)*size<items.length)go('Next',q.view!,{page:q.page||'0',[key]:String(n+1)})
+   }
+   return items.slice(n*size,n*size+size)
+ }
+ function records(rows:Fact[],ids?:Set<number>,prefix=''){
+   const list=ids?rows.filter(r=>ids.has(r.id)):rows
+   note(prefix+' '+fmt(list.length)+' requests')
+   for(const r of page(list,6,q.detail?'recordPage':'page'))go((r.day||'Undated')+' / '+fmt(r.output)+' output / #'+r.id,'request',{id:String(r.id),detail:''})
+ }
+ return {blocks,details,audit,add,title,text,note,go,input,pick,row,metric,page,records}
+}
+export type Builder=ReturnType<typeof builder>

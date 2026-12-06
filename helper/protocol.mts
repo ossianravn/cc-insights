@@ -89,6 +89,7 @@ function observation(value: unknown): Observation {
         stopReason: nullable(row.stopReason, text),
         usage: nullable(row.usage, parseTokenUsage),
         proposedTools: list(row.proposedTools, text, 256),
+        ...(Array.isArray(row.proposalNames)?{proposalNames:list(row.proposalNames,text,256),proposalsComplete:row.proposalsComplete===true}:{}),
         diagnostics: parseStepDiagnostics(row.diagnostics),
       };
     case 'turn':
@@ -107,6 +108,7 @@ function observation(value: unknown): Observation {
         endedAt,
         turnId: nullable(row.turnId, text),
         toolUseId: text(row.toolUseId),
+        ran:typeof row.ran==='boolean'?row.ran:undefined,
         name: text(row.name),
         outcome: oneOf(row.outcome, ['succeeded', 'execution_error', 'denied', 'unresolved']),
         startedAt: integer(row.startedAt),

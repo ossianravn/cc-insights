@@ -9,10 +9,11 @@ import type { TranscriptTarget } from '../core/delivery';
 import { evidenceCount, evidenceText, type ConfigurationSample } from '../core/evidence';
 import { captureError, collectorHost, newCollector } from './capture';
 import { collectConfiguration } from './configuration';
-import { insightsPane } from './pane';
+import { explorePane } from './explore-pane';
+import { fresh,restore,update,openExplore } from './explore-runtime';
 import { newPaneState } from './pane-state';
 import {restoreHistory,scheduleHistory} from './history-runtime';
-import { openInsights, pressInsights, readPanePreferences, refreshVisible } from './view-runtime';
+import { openInsights, readPanePreferences, refreshVisible } from './view-runtime';
 
 const command = 'insights-probe';
 const pane = 'insights-data-status';
@@ -20,12 +21,16 @@ const pane = 'insights-data-status';
 async function* observeProposals(
   stream: AsyncIterator<TurnStepChunk, TurnStepResult>,
   toolIds: string[],
+  names: string[],
 ): AsyncGenerator<TurnStepChunk, TurnStepResult> {
   let completed = false;
   try {
     let packet = await stream.next();
     while (!packet.done) {
-      if (packet.value.kind === 'tool') toolIds.push(packet.value.id);
+      if (packet.value.kind === 'tool') {
+        toolIds.push(packet.value.id);
+        names.push(packet.value.name||'Unknown tool');
+      }
       yield packet.value;
       packet = await stream.next();
     }
@@ -43,6 +48,7 @@ async function transcriptTarget($: EngineInterface, sessionId: string): Promise<
 
 export const register: Register = on => {
   const insights = newPaneState();
+  insights.explore=fresh();
   const activeTurns = new Map<string, {
     sessionId: string; turnId: string; configuration: ConfigurationSample | null;
     priorContextTokens: number | null; transcript: TranscriptTarget | null;
@@ -63,10 +69,13 @@ export const register: Register = on => {
     insights.terminal = event.surface === 'terminal';
     await readPanePreferences($, insights);
     await restoreHistory($,insights);
+    await restore($,insights);
+    insights.refreshExplore=()=>update($,insights);
     const version = await $.session.version().catch(() => null);
     client = { clientVersion: evidenceText(version?.version), builtAt: evidenceText(version?.builtAt) };
     const identity = await $.session.id().catch(() => null);
     if (identity) {
+      insights.explore!.session=identity;
       const target=await transcriptTarget($,identity);
       collector.setTarget(target);
       insights.history.active=target.path??undefined;
@@ -78,7 +87,7 @@ export const register: Register = on => {
     await collector.boundary(host);
     await $.command.register({
       name: 'cc-insights', description: 'Open recorded token usage and response history',
-      argumentHint: '[session | trends | requests | changes | enrich]', immediate: true,
+      argumentHint: '[session | settings | requests | changes | enrich]', immediate: true,
     });
     await $.command.register({
       name: command,
@@ -121,7 +130,8 @@ export const register: Register = on => {
     const active = activeTurns.get(event.agentId ?? '');
     const turn = active?.turnId === event.turnId ? active : null;
     const proposedTools: string[] = [];
-    const result = yield* observeProposals(next(event), proposedTools);
+    const proposalNames:string[]=[];
+    const result = yield* observeProposals(next(event), proposedTools,proposalNames);
     const endedAt = Date.now();
     const usage = result.usage;
     resultFields = Object.keys(result).sort();
@@ -146,6 +156,8 @@ export const register: Register = on => {
         reasoning: null,
       },
       proposedTools,
+      proposalNames,
+      proposalsComplete:!!result.toolUses&&result.toolUses.length===new Set(proposedTools).size,
       diagnostics: {
         configuration: turn?.configuration ?? null,
         priorContextTokens: turn?.priorContextTokens ?? null,
@@ -156,24 +168,46 @@ export const register: Register = on => {
     return result;
   });
 
+  const stages=new Map<string,{denied:boolean,start?:number,end?:number}>();
+  on('tool.check', async ($,event,next)=>{
+    const verdict=await next(event);
+    const stage=stages.get(event.tool_use_id??'');
+    if(stage&&verdict.decision==='deny')stage.denied=true;
+    return verdict;
+  });
+  on('tool.judge',async ($,event,next)=>{
+    const verdict=await next(event);
+    const stage=stages.get(event.tool_use_id);
+    if(stage&&verdict.decision==='deny')stage.denied=true;
+    return verdict;
+  });
+  on('tool.run',async ($,event,next)=>{
+    const stage=stages.get(event.tool_use_id);
+    if(stage)stage.start=Date.now();
+    try{return await next(event)}finally{if(stage)stage.end=Date.now()}
+  });
+
   on('tool.call', async ($, event, next) => {
     const startedAt = Date.now();
     const turn = activeTurns.get(event.agentId ?? '');
     let outcome: ToolObservation['outcome'] = 'unresolved';
+    const stage:{denied:boolean,start?:number,end?:number}={denied:false};
+    stages.set(event.tool_use_id,stage);
     try {
       const result = await next(event);
-      outcome = result.deny !== undefined ? 'denied' : result.isError ? 'execution_error' : 'succeeded';
+      outcome = result.deny !== undefined || (stage.denied&&stage.start==null&&result.isError) ? 'denied' : result.isError ? 'execution_error' : 'succeeded';
       return result;
     } finally {
+      stages.delete(event.tool_use_id);
       await collector.save(collectorHost($, insights), {
-        kind: 'tool',
+        kind: 'tool',ran:stage.start!=null,
         turnId: turn?.turnId ?? null,
         agentId: event.agentId ?? null,
         toolUseId: event.tool_use_id,
         name: event.tool,
         outcome,
-        startedAt,
-        endedAt: Date.now(),
+        startedAt:stage.start??startedAt,
+        endedAt:stage.end??Date.now(),
       }, turn?.sessionId);
     }
   });
@@ -203,15 +237,16 @@ export const register: Register = on => {
   });
 
   on('command.run', { command: 'cc-insights' }, async ($, event) =>
-    openInsights($, insights, event.args.trim()));
+    event.args.trim()==='enrich'?openInsights($,insights,'enrich'):openExplore($,insights,event.args.trim()));
 
   on('ui.render', { component: 'Pane', requestId: 'insights-usage' }, async ($, event) =>
-    insightsPane($.ui.resolve(event), insights, action => pressInsights($, insights, action),
-      { columns: event.props.bodyColumns || event.viewport?.columns, placement: event.props.placement, delivery: status }));
+    explorePane($,$.ui.resolve(event),insights,event.props.bodyColumns||event.viewport?.columns||44,
+      status.lastWriteError||status.pendingGaps+' pending gaps / '+status.pending+' writes queued'));
 
   on('ui.close', { id: 'insights-usage' }, async ($, event, next) => {
     const result = await next(event);
     insights.shown = false;
+    insights.explore!.busy=false;
     insights.revision += 1;
     return result;
   });
