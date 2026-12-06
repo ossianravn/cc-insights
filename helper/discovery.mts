@@ -69,7 +69,9 @@ function advance(db: DB, write: ReturnType<typeof historyWriter>, deadline: numb
       if (!more) {
         const current=db.prepare('SELECT status,invalid_rows FROM ingestion_cursors WHERE path=?').get(path);
         const prior=db.prepare('SELECT issue FROM history_files WHERE root=? AND path=?').get(root,path);
-        if (current?.status==='complete' && (!cursor || cursor.status!=='complete' ||
+        const coverageOnly=db.prepare(`SELECT 1 FROM coverage_backfill WHERE path=? AND file_identity=?
+          AND observed_size=? AND modified_ns=?`).get(path,`${stat.dev}:${stat.ino}:${stat.birthtimeNs}`,Number(stat.size),String(stat.mtimeNs));
+        if (!coverageOnly && current?.status==='complete' && (!cursor || cursor.status!=='complete' ||
             cursor.modified_ns!==String(stat.mtimeNs) || !prior || prior.issue)) {
           reconcileImportedTranscripts(db,[path]);
         }
@@ -81,6 +83,7 @@ function advance(db: DB, write: ReturnType<typeof historyWriter>, deadline: numb
   return transaction(db,()=>{
     if (!db.prepare('SELECT 1 FROM history_lock WHERE owner=?').get(owner)) return false;
     db.prepare('DELETE FROM history_work WHERE id=?').run(job.id!);
+    if(file&&!more&&!issue)db.prepare('DELETE FROM coverage_backfill WHERE path=?').run(path);
     const queue=db.prepare('INSERT OR IGNORE INTO history_work(root,path,after_name) VALUES(?,?,?)');
     for (const child of children) queue.run(root,child,null);
     if (more) queue.run(root,path,after);

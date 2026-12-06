@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync,writeFileSync,appendFileSync,rmSync,unlinkSync} from 'node:fs'
+import {mkdirSync,mkdtempSync,writeFileSync,appendFileSync,rmSync,unlinkSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {calendar,periods,buckets} from '../helper/calendar.mts'
@@ -9,12 +9,49 @@ import {distribution,measure,turns,components,paired,change} from '../helper/mea
 import {population} from '../helper/population.mts'
 import {mix} from '../helper/project-analysis.mts'
 import {unusual,events} from '../helper/timeline.mts'
-import {openLedger} from '../helper/ledger.mts'
+import {appendBatch,openLedger} from '../helper/ledger.mts'
+import {scan} from '../helper/discovery.mts'
 import {importHistory} from '../helper/history-import.mts'
 import {explore,replay} from '../helper/explore.mts'
 import {gunzipSync} from 'node:zlib'
 import {render} from '../helper/explore-page.mts'
 const now=Date.parse('2026-12-06T12:00Z'),day=86400000
+test('coverage-only discovery survives restart without replacing native identities or certifying missing files',t=>{
+ const root=mkdtempSync(join(tmpdir(),'coverage-upgrade-')),dir=join(root,'projects'),path=join(root,'ledger.sqlite')
+ const original=process.env.CLAUDE_CONFIG_DIR,extra=process.env.CC_INSIGHTS_ROOTS
+ process.env.CLAUDE_CONFIG_DIR=root;delete process.env.CC_INSIGHTS_ROOTS
+ mkdirSync(dir)
+ let db=openLedger(path)
+ t.after(()=>{
+   db.close();rmSync(root,{recursive:true,force:true})
+   if(original===undefined)delete process.env.CLAUDE_CONFIG_DIR;else process.env.CLAUDE_CONFIG_DIR=original
+   if(extra!==undefined)process.env.CC_INSIGHTS_ROOTS=extra
+ })
+ appendBatch(db,{version:1,sessionId:'native',entrypoint:'cli',observations:[{
+   kind:'step',agentId:null,index:0,turnId:'t',requestedModel:'m',reportedModel:'m',effort:null,
+   startedAt:now-1,endedAt:now,stopReason:'end_turn',proposedTools:[],
+   usage:{input:null,cacheRead:null,cacheWrite:null,output:10,reasoning:null}
+ }]})
+ for(const id of ['native','empty','gone','malformed']){
+   const file=join(dir,id+'.jsonl')
+   writeFileSync(file,JSON.stringify({type:'assistant',sessionId:id,isSidechain:false,timestamp:new Date(now).toISOString(),
+     message:{id,model:'m',stop_reason:'end_turn',content:id==='malformed'?[{type:'tool_use'}]:[],usage:{output_tokens:10}}})+'\n')
+   importHistory(db,[file],false)
+ }
+ db.exec("UPDATE session_accounting SET source='native' WHERE session_id='native'")
+ const ids=facts(db).map(r=>r.id)
+ db.exec('DROP TABLE coverage_backfill; DELETE FROM ledger_migrations WHERE version=13; DELETE FROM proposal_coverage; UPDATE ingestion_cursors SET parser_version=2')
+ unlinkSync(join(dir,'gone.jsonl'))
+ db.close();db=openLedger(path)
+ assert.ok(scan(db,[],true,0).busy)
+ db.close();db=openLedger(path)
+ while(scan(db).busy){}
+ const rows=facts(db)
+ assert.deepEqual(rows.map(r=>r.id),ids)
+ assert.deepEqual(rows.filter(r=>r.complete).map(r=>r.session),['empty'])
+ assert.equal(measure(rows,'calls').mean,0)
+ assert.equal(measure(rows,'output').total,40)
+})
 const inventory={platform:'win32',sources:[],issues:[],saved:[],unfinished:0,write:0}
 const row=(id:number,extra:Partial<Fact>={})=>({id,model:'m',level:'high',evidence:'observed',scope:'main',
  session:'s',project:'p',entry:'cli',roots:[],end:now,output:100,tools:[],complete:true,...extra} as Fact)

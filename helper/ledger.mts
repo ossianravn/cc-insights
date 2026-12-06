@@ -22,6 +22,7 @@ const migrations = [
   { version: 10, file: new URL('../db/migrations/010-native-proposals.sql', import.meta.url) },
   { version: 11, file: new URL('../db/migrations/011-pages.sql', import.meta.url) },
   { version: 12, file: new URL('../db/migrations/012-execution.sql', import.meta.url) },
+  { version: 13, file: new URL('../db/migrations/013-reenrichment.sql', import.meta.url) },
 ];
 
 export function databasePath(): string {

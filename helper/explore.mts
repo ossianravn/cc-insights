@@ -121,7 +121,7 @@ export function explore(db:DatabaseSync,input:Picked):Page{
  const zone=input.zone||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'
  const {expected,...selection}=input
  const stamp=transaction(db,()=>({
-   version:'0.7.1',rev:db.prepare('SELECT * FROM explore_revision').get(),
+   version:'0.7.2',rev:db.prepare('SELECT * FROM explore_revision').get(),
    status:sources(db).map(s=>[!!s.pending,!!s.requested,s.issues]),
    today:calendar(zone).day(Date.now()),selection
  }),'read')
