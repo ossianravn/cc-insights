@@ -14,11 +14,15 @@ export function builder(q:Picked){
  const blocks:Block[]=[],details:Block[]=[],audit:Record<string,unknown>={}
  const sides=q.view==='day'?['Rest','Day']:['session','conversation'].includes(q.view!)?['Rest','Slice']:q.view==='event'?['Before','After']:['Earlier','Recent']
  const single=q.compare==='off'&&sides[0]==='Earlier'
- const add=(kind:Block['kind'],label:string,more:Partial<Block>={})=>{blocks.push({kind,label,...more})}
- const title=(s:string)=>add('heading',s),text=(s:string)=>add('text',s),note=(s:string)=>add('note',s)
- const go=(s:string,view:string,set:Picked={})=>add('button',s,{set:{page:'0',view,...set}})
+ type More=Partial<Block>
+ const add=(kind:Block['kind'],label:string,more:More={})=>{blocks.push({kind,label,...more})}
+ const title=(s:string)=>add('heading',s),text=(s:string,more:More={})=>add('text',s,more),note=(s:string,more:More={})=>add('note',s,more)
+ const go=(s:string,view:string,set:Picked={},more:More={})=>add('button',s,{set:{page:'0',view,...set},...more})
  const input=(label:string,key:string,value=q[key]||'')=>add('input',label,{key,value})
- const pick=(label:string,key:string,items:string[][],value=q[key]||'')=>add('select',label,{key,value,options:items.map(([v,l])=>({value:v!,label:l??v!}))})
+ const pick=(label:string,key:string,items:string[][],value=q[key]||'',more:More={})=>add('select',label,{key,value,options:items.map(([v,l])=>({value:v!,label:l??v!})),...more})
+ const field=(label:string,value:string,more:More={})=>add('field',label,{value,...more})
+ const table=(label:string,head:string[],rows:string[][])=>add('table',label,{head,rows})
+ const gap=()=>add('gap','')
  const row=(label:string,a:number|null,b:number|null,rate=false,d=2)=>add('row',label,{cells:single?['Recent '+fmt(b,d)]:[sides[0]+' '+fmt(a,d),sides[1]+' '+fmt(b,d),'Change '+diff(a,b,rate)]})
  const metric=(pair:Pair,k:string,label=labels[k]!,name='',total=false)=>{
    const [a,b]=[measure(pair[0],k,name),measure(pair[1],k,name)]
@@ -56,6 +60,6 @@ export function builder(q:Picked){
    note(prefix+' '+fmt(list.length)+' requests')
    for(const r of page(list,6,q.detail?'recordPage':'page'))go((r.day||'Undated')+' / '+fmt(r.output)+' output / #'+r.id,'request',{id:String(r.id),detail:''})
  }
- return {blocks,details,audit,add,title,text,note,go,input,pick,row,metric,page,records}
+ return {blocks,details,audit,add,title,text,note,go,input,pick,field,table,gap,row,metric,page,records}
 }
 export type Builder=ReturnType<typeof builder>

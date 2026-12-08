@@ -108,7 +108,7 @@ function calculate(db:DatabaseSync,input:Picked):Page{
    const base=join(dir,'investigation-'+randomUUID())
    writeFileSync(base+'.json',JSON.stringify(saved),{flag:'wx',mode:0o600})
    writeFileSync(base+'.txt',[saved.result.selection.title,saved.fingerprint,...saved.result.blocks.map(b=>
-     [b.label,...b.cells??[],b.value??''].join('  '))].join('\n'),{flag:'wx',mode:0o600})
+     [b.label,...b.cells??[],b.value??'',...(b.rows??[]).map(r=>'\n'+r.join('  '))].join('  '))].join('\n'),{flag:'wx',mode:0o600})
    notice='Local JSON and text saved at '+base
  }
  const result=compute(data,{...q,snapshot:id})
@@ -121,7 +121,7 @@ export function explore(db:DatabaseSync,input:Picked):Page{
  const zone=input.zone||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'
  const {expected,...selection}=input
  const stamp=transaction(db,()=>({
-   version:'0.7.2',rev:db.prepare('SELECT * FROM explore_revision').get(),
+   version:'0.7.3',rev:db.prepare('SELECT * FROM explore_revision').get(),
    status:sources(db).map(s=>[!!s.pending,!!s.requested,s.issues]),
    today:calendar(zone).day(Date.now()),selection
  }),'read')

@@ -76,5 +76,5 @@ export async function openExplore($:EngineInterface,s:PaneState,args:string){
  const opened=await $.ui.open({id:'insights-usage',title:'Insights',focus:true,closeOnEscape:true,
    ...(s.terminal?{placement:'full'}:{rows:30,columns:70})})
  s.shown=opened.isPlaced
- return {text:s.shown?'':e.error||e.page?.blocks.map(b=>[b.label,...b.cells??[]].join(' ')).join('\n')||'Insights unavailable'}
+ return {text:s.shown?'':e.error||e.page?.blocks.map(b=>[[b.label,...b.cells??[],b.value??''].join(' '),...(b.rows??[]).map(r=>r.join(' '))].join('\n')).join('\n')||'Insights unavailable'}
 }

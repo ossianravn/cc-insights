@@ -65,6 +65,15 @@ test('calendar boundaries, repeated clock hours, custom overlap and date exclusi
  assert.notEqual(periods({zone:'UTC',exclude:'2026-03-29'},now,now,now).excluded[0]!.start,
  periods({zone:'Europe/Copenhagen',exclude:'2026-03-29'},now,now,now).excluded[0]!.start)
 })
+test('landing states the comparison in one computed sentence and one table',()=>{
+ const rows=[row(1,{end:now-40*day,output:200,reasoning:100}),row(2,{end:now-day,output:150,reasoning:50})]
+ const blocks=render(population(rows,{zone:'UTC',view:'home',period:'30',compare:'equal'},now),inventory).blocks
+ const table=blocks.find(b=>b.kind==='table')!
+ assert.deepEqual(table.head,['Per model request','Earlier','Recent','Change'])
+ assert.deepEqual(table.rows![0],['Output tokens','200','150','-25%'])
+ assert.match(blocks.find(b=>b.kind==='text')!.label,
+   /^Compared with the previous 30 days, Claude reported 50% fewer reasoning tokens and generated 25% fewer output tokens per model request\./)
+})
 test('recorded levels preserve conflicts, numeric settings, inferred groups and explicit empty focus',()=>{
  assert.equal(classify({state:'conflict',effort:2,observed:3}).level,'Conflicting')
  assert.equal(classify({state:'inferred',effort:null,observed:3}).level,'Inferred 3')

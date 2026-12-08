@@ -19,7 +19,7 @@ Make `node` available to the Claude Code process. If the launcher uses a differe
 
 ## Use the pane
 
-**Explore** compares the last 30 calendar days with the preceding 30. The first selection uses your busiest recent model and its most common known thinking level. Check the dates and time zone above the comparison. Use **Filters** to focus on a project, source or agent. Open the measured count below a value to inspect both sets of requests.
+**Explore** compares the last 30 calendar days with the preceding 30. The first selection uses your busiest recent model and its most common known thinking level. Check the dates and time zone above the comparison. Use **Filters** to focus on a project, source or agent. **View supporting requests** lists both sets of requests. **Measurement coverage** shows how many requests recorded each measure and opens the requests behind each average.
 
 - **Reasoning and output** compares recorded levels. Choose a level, a daily or weekly interval and an average or median. Inspect a date to see the largest requests and compare without that day.
 - **Token consumption** separates uncached input, cache creation, cache reads and output. The component comparison uses requests with all four counts.

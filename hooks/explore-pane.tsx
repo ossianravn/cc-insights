@@ -26,8 +26,10 @@ function plot(kit:Kit,b:Block,terminal:boolean){
  for(const j of new Set([0,Math.floor(pts.length/2),pts.length-1]))svg+='<text fill="#969696" text-anchor="middle" x="'+x(j)+'" y="192">'+pts[j]!.date.slice(5)+'</text>'
  return <Svg source={svg+'</svg>'} alt={b.label+' by interval. Inspect each value below.'}/>
 }
+// A leading ASCII hyphen becomes a minus sign so signed figures line up with unsigned ones.
+const minus=(v:string)=>v.replace(/^-(?=\d)/,'−')
 export function explorePane($:EngineInterface,kit:Kit,s:PaneState,width:number,delivery:string){
- const {Box,Text,Input}=kit,e=s.explore!,q=e.page?.selection||{}
+ const {Box,Text,Input,Button}=kit,e=s.explore!,q=e.page?.selection||{},term=s.terminal
  const go=(patch:Picked)=>update($,s,patch,'navigate')
  const dispatch=async(key:string)=>{
    if(key==='picker-refresh'){$.ui.invalidate('ui.render');return}
@@ -38,9 +40,42 @@ export function explorePane($:EngineInterface,kit:Kit,s:PaneState,width:number,d
    const [k,...v]=key.split(':')
    await go({[k!]:v.join(':'),page:'0'})
  }
+ function button(id:string,label:string,tone?:Block['tone'],hint?:string){
+   if(!tone)return action(kit,dispatch,id,label)
+   const variant=tone==='primary'?'primary':'secondary'
+   // Desktop cuts a button's text at its edge, so a hint only fits a wide pane.
+   if(hint&&width>=72)return <Button key={id} variant={variant} onPress={()=>dispatch(id)}>{label+'  '}<Text dimColor>{hint}</Text></Button>
+   return <Button key={id} label={label} variant={variant} onPress={()=>dispatch(id)}/>
+ }
+ function table(b:Block,id:string){
+   const head=b.head!,rows=b.rows!
+   if(width<50)return <Box key={id} flexDirection="column" gap={term?0:'xs'}>
+     {rows.map(r=><Box key={id+r[0]} flexDirection="column">
+       <Text>{r[0]}</Text>
+       <Text tabular dimColor>{head[3]==='Change'?r[1]+' → '+r[2]+'   '+minus(r[3]!)
+         :r.slice(1).map((c,i)=>(head.length>2?head[i+1]+' ':'')+minus(c)).join(' · ')}</Text>
+     </Box>)}
+   </Box>
+   // Value columns are sized to their longest entry; the table hugs its content instead of spanning the pane.
+   const widths=head.slice(1).map((h,i)=>Math.max(h.length,...rows.map(r=>(r[i+1]??'').length))+3)
+   const line=(cells:string[],top:boolean)=><Box key={id+cells[0]} flexDirection="row">
+     <Box flexGrow={1} paddingRight={2}><Text dimColor={top} size={top?'footnote':undefined}>{cells[0]}</Text></Box>
+     {cells.slice(1).map((c,i)=><Box key={id+cells[0]+i} width={widths[i]} flexShrink={0} justifyContent="flex-end">
+       <Text tabular dimColor={top} size={top?'footnote':undefined}>{top?c:minus(c)}</Text>
+     </Box>)}
+   </Box>
+   return <Box key={id} flexDirection="row">
+     <Box flexDirection="column" gap={term?0:'xs'}>{line(head,true)}{rows.map(r=>line(r,false))}</Box>
+   </Box>
+ }
  function draw(b:Block,i:number){
    const id='b-'+i,k=b.key!
-   if(b.kind==='button')return action(kit,dispatch,id,b.label)
+   if(b.kind==='button')return button(id,b.label,b.tone,b.hint)
+   if(b.kind==='table')return table(b,id)
+   if(b.kind==='field')return <Box key={id} flexDirection="row">
+     <Box width={12} flexShrink={0}><Text dimColor>{b.label}</Text></Box>
+     <Box flexShrink={1}><Text>{b.value}</Text></Box>
+   </Box>
    if(b.kind==='select')return pagedSelect(s,kit,dispatch,k,b.label,b.options!,b.value)
    if(b.kind==='input'){
      const set=(v:string)=>{e.draft[k]=v}
@@ -59,21 +94,51 @@ export function explorePane($:EngineInterface,kit:Kit,s:PaneState,width:number,d
    return <Text key={id} weight={b.kind==='heading'?'semibold':undefined} size={b.kind==='heading'?'heading':b.kind==='note'?'footnote':undefined}
      dimColor={b.kind==='note'}>{b.label}</Text>
  }
- return <Box flexDirection="column" paddingX={s.terminal?0:1} gap={s.terminal?0:0.5}>
-   <Box flexDirection="row" flexWrap="wrap" gap={1}>
-    {action(kit,dispatch,'tab-home','Explore')}{action(kit,dispatch,'tab-session','This conversation')}{action(kit,dispatch,'tab-settings','Settings')}
+ // A gap or a heading starts a section; blocks sharing a `line` id sit in one wrapping row.
+ function layout(blocks:Block[]){
+   const sections:JSX.Element[][]=[[]]
+   let row:{id:string,items:JSX.Element[]}|null=null
+   const flush=()=>{
+     if(row)sections.at(-1)!.push(<Box key={'line-'+sections.length+'-'+row.id} flexDirection="row" flexWrap="wrap"
+       gap={term?1:'sm'} alignItems="center">{row.items}</Box>)
+     row=null
+   }
+   blocks.forEach((b,i)=>{
+     if(b.kind==='gap'||b.kind==='heading'){
+       flush()
+       if(sections.at(-1)!.length)sections.push([])
+       if(b.kind==='gap')return
+     }
+     const node=draw(b,i)
+     if(!node)return
+     if(!b.line){flush();sections.at(-1)!.push(node);return}
+     if(row?.id!==b.line){flush();row={id:b.line,items:[]}}
+     row.items.push(node)
+   })
+   flush()
+   return sections.filter(x=>x.length).map((x,i)=><Box key={'section-'+i} flexDirection="column" gap={term?0:'sm'}>{x}</Box>)
+ }
+ const active=q.view==='session'?'tab-session':q.view==='settings'?'tab-settings':'tab-home'
+ const tab=(id:string,label:string)=><Button key={id} label={label} variant={id===active?'primary':'secondary'} onPress={()=>dispatch(id)}/>
+ return <Box flexDirection="column" paddingX={term?0:1} gap={term?1:'lg'}>
+   <Box flexDirection="column" gap={term?0:'sm'}>
+     <Box flexDirection="row" flexWrap="wrap" justifyContent="space-between" gap={term?1:'sm'}>
+       <Box flexDirection="row" flexWrap="wrap" gap={term?1:'xs'}>
+         {tab('tab-home','Explore')}{tab('tab-session','This conversation')}{tab('tab-settings','Settings')}
+       </Box>
+       <Box flexDirection="row" gap={term?1:'xs'} alignItems="center">
+         {e.busy?<Text dimColor size="footnote">Reading local history…</Text>:null}
+         {e.stack.length?<Button key="back" label="Back" variant="secondary" onPress={()=>dispatch('back')}/>:null}
+         <Button key="refresh" label={e.error?'Retry':'Refresh'} variant="secondary" onPress={()=>dispatch('refresh')}/>
+       </Box>
+     </Box>
+     {e.error?<Text color="error">{e.error+(e.page?' Showing the last result from '+new Date(e.page.at).toISOString():'')}</Text>:null}
+     {e.notice?<Text>{e.notice}</Text>:null}
+     {s.history.scanError?<Text color="warning">{s.history.scanError}</Text>:null}
+     {q.snapshot?<Text>Saved evidence. Return to Explore for live history.</Text>:null}
+     {q.view==='session'?<Text>{s.runningTurn?'Working since '+new Date(s.runningSince!).toISOString():'No active turn reported'}</Text>:null}
+     {q.view==='session'||q.view==='settings'?<Text dimColor>{delivery}</Text>:null}
    </Box>
-   <Box flexDirection="row" gap={1}>
-    {e.stack.length?action(kit,dispatch,'back','Back'):null}
-    {action(kit,dispatch,'refresh',e.error?'Retry':'Refresh')}
-    {e.busy?<Text>Reading local history...</Text>:null}
-   </Box>
-   {e.error?<Text>{e.error+(e.page?' Showing the last result from '+new Date(e.page.at).toISOString():'')}</Text>:null}
-   {e.notice?<Text>{e.notice}</Text>:null}
-   {s.history.scanError?<Text>{s.history.scanError}</Text>:null}
-   {q.snapshot?<Text>Saved evidence. Return to Explore for live history.</Text>:null}
-   {q.view==='session'?<Text>{s.runningTurn?'Working since '+new Date(s.runningSince!).toISOString():'No active turn reported'}</Text>:null}
-   {q.view==='session'||q.view==='settings'?<Text>{delivery}</Text>:null}
-   {e.page?e.page.blocks.map(draw):<Text>Reading local Claude Code history...</Text>}
+   {e.page?layout(e.page.blocks):<Text>Reading local Claude Code history…</Text>}
  </Box>
 }

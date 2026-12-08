@@ -1,33 +1,89 @@
-import {explain,labels,routes,type Picked} from '../core/explore.ts'
+import {explain,labels,questions,routes,type Picked} from '../core/explore.ts'
 import {builder,cap,diff,fmt,type Builder} from './blocks.mts'
 import {friendly,paths,type Population} from './population.mts'
 import {buckets} from './calendar.mts'
-import {group,measure} from './measures.mts'
+import {change,group,measure} from './measures.mts'
 import type {Fact} from './facts.mts'
 import {investigate} from './investigate.mts'
 export type Inventory={sources:Record<string,unknown>[],issues:Record<string,unknown>[],saved:Record<string,unknown>[],unfinished:number,platform:string,write:number}
+const monthDay=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',timeZone:'UTC'})
+// "Nov 7 – Dec 6, 2026" for two calendar days given as YYYY-MM-DD.
+export function span(a:string,b:string){
+ const md=(d:string)=>monthDay.format(Date.parse(d+'T00:00Z'))
+ return a.slice(0,4)===b.slice(0,4)?md(a)+' – '+md(b)+', '+b.slice(0,4):md(a)+', '+a.slice(0,4)+' – '+md(b)+', '+b.slice(0,4)
+}
+const days=(r:{a:string,b:string})=>Math.round((Date.parse(r.b)-Date.parse(r.a))/86400000)+1
 export function context(b:Builder,p:Population){
- const {q,dates,selected,both}=p,{text,note,go,pick}=b
+ const {q,dates,selected,both}=p,{text,note,go,pick,field,gap}=b
  const projects=paths(q)
- pick('Model','model',[...new Set([...p.models,...(q.model?[q.model]:[])])].map(m=>[m,friendly(m)+' / '+fmt(p.counts.get(m)?.length??0)]))
- text((projects.length===1?projects[0]||'Unknown path':projects.length?projects.length+' project paths':'All projects')+
-   ' / '+(q.origin==='main'?'Main agent':q.origin||'All origins')+(q.source?' / '+q.source:'')+(q.verified?' / Verified only':'')+
-   (q.position?' / '+q.position:'')+(q.coverage?' / reasoning '+q.coverage:''))
- if(q.exclude)note('Excluded days in '+q.zone+' / '+q.exclude)
- if(q.sources&&q.sources!=='[]')note('Selected local sources / '+JSON.parse(q.sources).join(', '))
- go('Filters','filters')
- const range=(r:typeof dates.recent)=>r.a+' to '+r.b
- text('Recent   '+range(dates.recent)+(dates.recent.b===dates.today?' (today unfinished)':''))
- text(dates.earlier?'Earlier   '+range(dates.earlier):'Comparison off')
- if(dates.earlier&&!selected[0].length)note('No matching earlier requests. Recent measurements remain available.')
- go(q.zone+' / Change dates or comparison','dates')
+ pick('Model','model',[...new Set([...p.models,...(q.model?[q.model]:[])])].map(m=>[m,friendly(m)]),q.model||'',{line:'pick'})
  const ordered=[...new Set([...p.model.map(r=>r.level),...(q.level?[q.level]:[])])].filter(x=>x!=='*')
  const rank=(s:string)=>['low','medium','high','xhigh','max'].indexOf(s.toLowerCase())
  ordered.sort((a,b)=>(rank(a)<0?99:rank(a))-(rank(b)<0?99:rank(b))||a.localeCompare(b))
- pick('Recorded thinking','level',[['*','All levels'],...ordered.map(l=>[l,cap(l)])],q.level||'*')
- note((q.auto?'Most used known level when selected. ':'')+fmt(selected[1].length)+' of '+fmt(both[1].length)+' recent model requests'+
-   (dates.earlier?' / '+fmt(selected[0].length)+' of '+fmt(both[0].length)+' earlier':''))
- if(!selected[1].length){text('No recent requests match this selection.');go('Try all dates and levels','home',{period:'all',compare:'off',level:'*',auto:''})}
+ pick('Thinking','level',[['*','All levels'],...ordered.map(l=>[l,cap(l)])],q.level||'*',{line:'pick'})
+ go('Filters','filters',{},{tone:'secondary',line:'pick'})
+ const scope=[projects.length===1?projects[0]||'Unknown path':projects.length?projects.length+' project paths':'All projects',
+   q.origin==='main'?'Main agent':q.origin||'All origins',q.source,q.verified&&'Verified levels only',q.position,q.coverage&&'Reasoning '+q.coverage]
+ const level=q.level&&q.level!=='*'?cap(q.level):''
+ const share=level?(q.auto?level+' is the most used recorded level, ':level+': ')+fmt(selected[1].length)+' of '+fmt(both[1].length)+' recent requests'
+   :fmt(selected[1].length)+' recent requests'
+ note([...scope.filter(Boolean),share].join(' · '))
+ if(q.exclude)note('Excluded days in '+q.zone+': '+q.exclude.split(',').join(', '))
+ if(q.sources&&q.sources!=='[]')note('Selected local sources: '+JSON.parse(q.sources).join(', '))
+ gap()
+ field('Recent',span(dates.recent.a,dates.recent.b)+(dates.recent.b===dates.today?' (today unfinished)':''))
+ field('Earlier',dates.earlier?span(dates.earlier.a,dates.earlier.b):'Comparison off')
+ field('Time zone',q.zone!,{line:'zone'})
+ go('Change dates','dates',{},{tone:'secondary',line:'zone'})
+ if(dates.earlier&&!selected[0].length)note('No matching earlier requests. Recent measurements remain available.')
+ if(!selected[1].length){text('No recent requests match this selection.');go('Try all dates and levels','home',{period:'all',compare:'off',level:'*',auto:''},{tone:'secondary'})}
+ gap()
+}
+const measured=['output','reasoning','processed','calls']
+const tableLabel=(k:string)=>k==='calls'?'Tool calls requested':labels[k]!
+// One computed sentence about the comparison, from whichever measures are available.
+function headline(p:Population){
+ const {dates,selected}=p
+ const pct=(k:string)=>change(measure(selected[0],k).value,measure(selected[1],k).value).percent
+ const amount=(v:number,noun:string)=>Math.abs(v)<0.05?'about as many '+noun:fmt(Math.abs(v),1)+'% '+(v>0?'more ':'fewer ')+noun
+ const [reasoning,output,calls]=['reasoning','output','calls'].map(pct)
+ const said=[reasoning!=null&&'reported '+amount(reasoning,'reasoning tokens'),output!=null&&'generated '+amount(output,'output tokens')].filter(Boolean)
+ const e=dates.earlier!,next=Date.parse(e.b)+86400000===Date.parse(dates.recent.a)&&days(e)===days(dates.recent)
+ const ref=next?'the previous '+days(e)+' days':span(e.a,e.b)
+ if(!said.length&&calls==null)return 'Too few measurements to compare these periods.'
+ return 'Compared with '+ref+', Claude '+(said.length?said.join(' and ')+' per model request.'+(calls==null?'':' It requested '+amount(calls,'tool calls')+' per request.')
+   :'requested '+amount(calls!,'tool calls')+' per model request.')
+}
+function landing(b:Builder,p:Population){
+ const {q,dates,selected}=p,{title,text,note,go,table}=b
+ const compare=!!dates.earlier
+ title(compare?'What changed?':'Recent usage')
+ text(compare?headline(p):'Averages per model request, '+span(dates.recent.a,dates.recent.b)+'.')
+ const rows:string[][]=[],missing:string[]=[]
+ let gaps=[false,false]
+ for(const k of measured){
+   const [a,c]=selected.map(rs=>measure(rs,k))
+   if(!a!.n&&!c!.n){missing.push(labels[k]!);continue}
+   const d=['processed','output','reasoning'].includes(k)?0:2
+   b.audit[tableLabel(k)]={earlier:a,recent:c,change:change(a!.value,c!.value)}
+   rows.push(compare?[tableLabel(k),fmt(a!.value,d),fmt(c!.value,d),diff(a!.value,c!.value)]:[tableLabel(k),fmt(c!.value,d)])
+   gaps=[gaps[0]||a!.covered<a!.selected,gaps[1]||c!.covered<c!.selected]
+ }
+ if(rows.length)table('Per model request',compare?['Per model request','Earlier','Recent','Change']:['Per model request','Recent'],rows)
+ const counts=compare?fmt(selected[0].length)+' earlier and '+fmt(selected[1].length)+' recent requests.':fmt(selected[1].length)+' recent requests.'
+ const gap=compare&&gaps[0]&&gaps[1]?'Some measurements are missing in both periods.':compare&&gaps[0]?'Some earlier measurements are missing.'
+   :gaps[1]?'Some recent measurements are missing.':'Every measurement shown is available.'
+ note(counts+' '+gap+(missing.length?' Not recorded here: '+missing.join(', ')+'.':''))
+ go('View supporting requests','records',{},{tone:'primary',line:'act'})
+ if(compare)go('Compare thinking levels','levels',{},{tone:'secondary',line:'act'})
+ go('Measurement coverage','coverage',{},{tone:'secondary',line:'act'})
+ if(q.exclude)go('Restore excluded days','home',{exclude:''},{tone:'secondary',line:'act'})
+ if(!q.learned){note(explain,{line:'learn'});go('Got it','home',{learned:'1'},{tone:'secondary',line:'learn'})}
+ title('Investigate')
+ for(const [v,label] of Object.entries(routes))go(label,v,{},{tone:'secondary',hint:questions[v]})
+ go('Summary and save','summary',{},{tone:'secondary',line:'more'})
+ go('Saved investigations','saved',{},{tone:'secondary',line:'more'})
+ go('What counts as a request?','help',{},{tone:'secondary',line:'more'})
 }
 export function describe(rows:Fact[]){
  const count=(key:'session'|'project')=>{
@@ -79,7 +135,8 @@ function trend(b:Builder,p:Population){
 }
 export function render(p:Population,inventory:Inventory){
  const {q,all,selected,dates}=p,b=builder(q),{blocks,title,text,note,go,input,pick,metric,records}=b
- const status=inventory.sources.some(s=>s.pending||s.requested)?'Indexing. Results may change.':inventory.issues.length?'Partial history / '+inventory.issues.length+' issues':'Local history'
+ const status=inventory.sources.some(s=>s.pending||s.requested)?'Indexing local history. Results may change.'
+   :fmt(all.length)+' requests in local history'+(inventory.issues.length?' · '+inventory.issues.length+' source issues':'')
  const standalone=['settings','session','saved','help','request','conversation'].includes(q.view!)
  if(!all.length&&!standalone){
    title('Reading local Claude Code history')
@@ -88,24 +145,20 @@ export function render(p:Population,inventory:Inventory){
  }else{
  if(!standalone)context(b,p)
  switch(q.view){
- case 'home':{
-   title(dates.earlier?'What changed?':'Recent usage')
-   const [a,c]=selected.map(rs=>measure(rs,'output'))
-   if(c!.value!=null)text(cap(q.level==='*'?'All levels':q.level||'Selected')+' averaged '+fmt(c!.value,0)+' output tokens per request'+
-     (a!.value==null?'.':' ('+diff(a!.value,c!.value)+' from '+fmt(a!.value,0)+').'))
-   note('Averages per model request. Open a measured count to see the records.')
-   const unavailable=[]
-   for(const k of ['output','reasoning','processed','calls']){
-     if(selected.some(rs=>measure(rs,k).n))metric(selected,k)
-     else unavailable.push(labels[k])
-   }
-   if(unavailable.length){note('No measurements here for '+unavailable.join(', ')+'.');go('Check measurement coverage','help')}
-   go('Compare thinking levels','levels')
-   if(q.exclude)go('Restore excluded days','home',{exclude:''})
-   if(!q.learned){note(explain);go('Got it','home',{learned:'1'})}
-   title('Investigate')
-   for(const [v,label] of Object.entries(routes))go(label,v)
-   go('Summary and save','summary');go('Saved investigations','saved');go('What counts as a request?','help')
+ case 'home':landing(b,p);break
+ case 'coverage':{
+   const ks=measured.filter(k=>selected.some(rs=>measure(rs,k).n)),compare=!!dates.earlier
+   // A detail page replaces these blocks with the records behind one measure.
+   if(q.detail){for(const k of ks)metric(selected,k);break}
+   title('Measurement coverage')
+   note('Each average uses only the requests that recorded that measure.')
+   const share=(m:ReturnType<typeof measure>)=>fmt(m.covered)+' of '+fmt(m.selected)
+   b.table('Measured requests',compare?['Measured requests','Earlier','Recent']:['Measured requests','Recent'],ks.map(k=>{
+     const [a,c]=selected.map(rs=>measure(rs,k))
+     return compare?[tableLabel(k),share(a!),share(c!)]:[tableLabel(k),share(c!)]
+   }))
+   note('Open a measure to see the requests behind its averages.')
+   for(const k of ks)go(tableLabel(k),'coverage',{detail:labels[k]!,recordPage:'0'},{tone:'secondary',line:'open'})
    break
  }
  case 'levels':{
@@ -188,6 +241,6 @@ export function render(p:Population,inventory:Inventory){
  else if(routes[q.view!]||['day','trend','outcomes','origins','timing'].includes(q.view!))
    go('Summary and save','summary',{question:q.view!})
  }
- if(q.view!=='settings')go(status+' / Details','settings')
+ if(q.view!=='settings'){b.gap();note(status,{line:'status'});go('Details','settings',{},{tone:'secondary',line:'status'})}
  return {blocks,audit:b.audit}
 }
