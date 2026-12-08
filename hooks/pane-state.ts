@@ -24,7 +24,7 @@ export type PaneState = {
   refreshExplore?:()=>Promise<void>;
   pickers: Record<string,{search:string;page:number}>;
   history: {open:boolean; query:HistorySelection; panel:string; data?:HistoryResult; at?:number;
-    error?:string; scanError?:string; loading?:boolean; root?:string; active?:string; timer?:{cancel:()=>void}};
+    error?:string; scanError?:string; lockedSince?:number; loading?:boolean; root?:string; active?:string; timer?:{cancel:()=>void}};
   node: string; terminal: boolean; shown: boolean; revision: number;
   runningTurn: string | null; runningSince: number | null;
   context: { tokens: number; window: number } | null;

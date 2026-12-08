@@ -319,6 +319,29 @@ test('an actual busy ledger can retry a capture without duplicating acknowledged
   } finally { blocker.close(); }
 });
 
+test('background ticks from other sessions stay out of the writer\'s way', t => {
+  const work = workspace(t);
+  const blocker = openLedger(work.database);
+  const tick = (mode: string) => {
+    const result = spawnSync(process.execPath, [helper, 'tick', mode, ''], { encoding: 'utf8',
+      env: { ...process.env, CC_INSIGHTS_DATA_DIR: work.root, CLAUDE_CONFIG_DIR: work.root } });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  try {
+    blocker.exec('BEGIN IMMEDIATE');
+    // No lease: the tick needs the write lock, finds it held, and skips its slice quietly.
+    assert.deepEqual(tick('due'), { steps: 0, busy: true, locked: true });
+    blocker.exec('ROLLBACK');
+    blocker.prepare('INSERT INTO history_lock VALUES(1,?,?)').run('another-session', Date.now() + 60_000);
+    blocker.exec('BEGIN IMMEDIATE');
+    // Another session holds the lease: the tick only reads, so the held write lock never stops it.
+    const skipped = tick('due');
+    assert.equal(skipped.steps, 0);
+    assert.equal(skipped.locked, undefined);
+  } finally { blocker.exec('ROLLBACK'); blocker.close(); }
+});
+
 test('the effort group and drilldown pool equally resolved requests with different sources', t => {
   const work = workspace(t);
   const archive = work.path('archive.jsonl');

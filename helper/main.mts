@@ -195,9 +195,19 @@ async function main([operation, operand, ...args]: string[]) {
   }
 }
 
+// SQLITE_BUSY: another helper held the ledger past the connection's busy timeout.
+const locked = (error: unknown) => typeof error === 'object' && error !== null && 'errcode' in error &&
+  typeof error.errcode === 'number' && (error.errcode & 0xff) === 5;
+
 try {
   await main(process.argv.slice(2));
 } catch (error) {
-  process.stderr.write(error instanceof Error ? error.message + '\n' : 'Insights helper failed.\n');
-  process.exitCode = 1;
+  // Every session ticks the shared ledger in the background. A tick that meets another
+  // writer skips its slice; the next tick continues where the queue left off. `busy` keeps
+  // sessions still running an older pane retrying soon instead of reporting a failure.
+  if (process.argv[2] === 'tick' && locked(error)) writeJson({ steps: 0, busy: true, locked: true });
+  else {
+    process.stderr.write(error instanceof Error ? error.message + '\n' : 'Insights helper failed.\n');
+    process.exitCode = 1;
+  }
 }

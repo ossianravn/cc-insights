@@ -100,6 +100,12 @@ function advance(db: DB, write: ReturnType<typeof historyWriter>, deadline: numb
 
 export function scan(db: DB, extra:string[]=[], force=false, budget=430, active?:string) {
   const start=Date.now(), owner=randomUUID();
+  // Every open session ticks. While another session holds the scan lease, a due tick only reads, so it
+  // never queues for the write lock that the lease holder and live captures need.
+  if (!force && db.prepare('SELECT 1 FROM history_lock WHERE expires>?').get(start)) {
+    const inventory=sources(db);
+    return {steps:0,elapsed:Date.now()-start,busy:inventory.some(s=>s.pending || s.requested),sources:inventory};
+  }
   const roots=[claudeProjectsPath(),...(process.env.CC_INSIGHTS_ROOTS||'').split(delimiter).filter(Boolean),...extra];
   if (active && isAbsolute(active)) {
     const parent=dirname(dirname(active));

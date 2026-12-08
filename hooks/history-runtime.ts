@@ -41,13 +41,22 @@ export function scheduleHistory($:EngineInterface,state:PaneState,delay=0,force=
   h.timer?.cancel();
   h.timer=$.clock.after(delay,async()=>{
     h.timer=undefined;
-    let busy=false;
+    let busy=false, locked=false;
     try {
       const result=await run($,state,['tick',force?'now':'due',h.active??'',...(extra?[extra]:[])]);
-      busy=result.busy;
-      h.scanError=undefined;
-    } catch(error) { h.scanError=String(error).slice(0,200); }
-    if (!h.timer) scheduleHistory($,state,busy?180:h.scanError?5000:60000);
+      // Another session's helper held the ledger. Retry soon and keep any earlier result on screen.
+      locked=result.locked===true;
+      if (locked) {
+        busy=true;
+        h.lockedSince??=Date.now();
+        if (Date.now()-h.lockedSince>60_000) h.scanError='Local history has been locked by another process for over a minute.';
+      } else {
+        h.lockedSince=undefined;
+        busy=result.busy;
+        h.scanError=undefined;
+      }
+    } catch(error) { h.lockedSince=undefined; h.scanError=String(error).slice(0,200); }
+    if (!h.timer) scheduleHistory($,state,locked?1000:busy?180:h.scanError?5000:60000);
     if(state.shown&&state.refreshExplore&&(!busy||Date.now()-(state.explore?.page?.at??0)>15000))
       await state.refreshExplore();
     if (state.shown && h.open && !h.loading && (!busy || Date.now()-(h.at??0)>4000)) await loadHistory($,state);
