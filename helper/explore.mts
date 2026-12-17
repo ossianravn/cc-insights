@@ -1,6 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto'
 import {gzipSync,gunzipSync} from 'node:zlib'
-import {readFileSync,writeFileSync,renameSync,mkdirSync} from 'node:fs'
+import {readFileSync,writeFileSync,renameSync,mkdirSync,openSync,readSync,closeSync} from 'node:fs'
 import {dirname,join} from 'node:path'
 import type {DatabaseSync} from 'node:sqlite'
 import type {Picked,Page} from '../core/explore.ts'
@@ -12,26 +12,53 @@ import {render,type Inventory} from './explore-page.mts'
 import {calendar} from './calendar.mts'
 type Data={revision:string,at:number,all:Fact[],support:Fact[],inventory:Inventory}
 const hash=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex')
-function read(db:DatabaseSync):Data{
- const file=db.location?.()
- const cache=file?join(dirname(file),'explore-v4.cache'):null
+const live=(db:DatabaseSync)=>String(db.prepare("SELECT id||'-'||n rev FROM explore_revision").get()!.rev)
+const cacheFile=(db:DatabaseSync)=>{const file=db.location?.();return file?join(dirname(file),'explore-v4.cache'):null}
+// First line of the facts cache: format, ledger revision, and when the ledger was read.
+const format='5'
+function header(line:string){
+ const [kind,revision,at]=line.split(' ')
+ return kind===format&&revision&&Number(at)?{revision,at:Number(at)}:null
+}
+function peek(db:DatabaseSync){
+ const cache=cacheFile(db)
+ if(!cache)return null
+ let fd:number|undefined
+ try{
+   fd=openSync(cache,'r')
+   const buf=Buffer.alloc(128),n=readSync(fd,buf,0,128,0)
+   return header(buf.subarray(0,n).toString().split('\n')[0]!)
+ }catch{return null}finally{if(fd!==undefined)closeSync(fd)}
+}
+// Every write to the ledger moves its revision, and reading all facts again takes seconds. A pane that
+// already shows revision `held` can keep using cached facts at least that new while the user moves between pages.
+function usable(cached:string,current:string,held=''){
+ if(cached===current)return true
+ const [[id,n],[ledger,latest],[shown,least]]=[cached,current,held].map(r=>r.split('-')) as [string[],string[],string[]]
+ return id===ledger&&id===shown&&Number(n)>=Number(least)&&Number(n)<=Number(latest)
+}
+function read(db:DatabaseSync,held?:string):Data{
+ const cache=cacheFile(db)
  let dirty=false
  const data=transaction(db,()=>{
-   const revision=String(db.prepare("SELECT id||'-'||n rev FROM explore_revision").get()!.rev)
-   let all:Fact[]|undefined
+   const current=live(db)
+   let revision=current,at=Date.now(),all:Fact[]|undefined,support:Fact[]|undefined
    if(cache)try{
-     const buf=readFileSync(cache),i=buf.indexOf(10)
-     if(buf.subarray(0,i).toString()===revision){
-       const body=buf.subarray(i+1)
-       all=[]
+     const buf=readFileSync(cache),i=buf.indexOf(10),saved=header(buf.subarray(0,i).toString())
+     if(saved&&usable(saved.revision,current,held)){
+       const body=buf.subarray(i+1),chunks:Fact[][]=[]
        for(let pos=0;pos<body.length;){
          const size=body.readUInt32LE(pos)
-         all.push(...JSON.parse(gunzipSync(body.subarray(pos+4,pos+4+size)).toString()))
+         chunks.push(JSON.parse(gunzipSync(body.subarray(pos+4,pos+4+size)).toString()))
          pos+=4+size
        }
+       // Turn support is derived from the same facts, so it is cached with them.
+       support=chunks.shift()!
+       all=chunks.flat()
+       if(saved.revision!==current){revision=saved.revision;at=saved.at}
      }
    }catch{all=undefined}
-   if(!all){all=facts(db);dirty=true}
+   if(!all||!support){all=facts(db);support=turnSupport(db,all);dirty=true}
    const inventory={sources:sources(db).map(s=>({...s,processed:db.prepare(`SELECT count(*) n FROM history_files f
      JOIN ingestion_cursors c ON c.path=f.path JOIN history_sources h ON h.root=f.root AND h.pass=f.pass
      WHERE f.root=? AND c.status IN ('complete','partial')`).get(s.root!)!.n})),platform:process.platform,
@@ -39,16 +66,18 @@ function read(db:DatabaseSync):Data{
     issues:db.prepare('SELECT root,path,issue FROM history_files WHERE issue IS NOT NULL ORDER BY path').all(),
     saved:db.prepare('SELECT id,title,created,parent FROM investigations ORDER BY created DESC').all(),
     unfinished:Number(db.prepare('SELECT count(*) n FROM transcript_responses WHERE stop_reason IS NULL').get()!.n)}
-   return {revision,at:Date.now(),all,support:turnSupport(db,all),inventory}
+   return {revision,at,all,support,inventory}
  },'read')
  if(cache&&dirty)try{
    const tmp=cache+'.'+randomUUID()
-   const chunks=[Buffer.from(data.revision+'\n')]
-   for(let i=0;i<data.all.length;i+=1000){
-     const bytes=gzipSync(JSON.stringify(data.all.slice(i,i+1000)),{level:1})
+   const chunks=[Buffer.from([format,data.revision,data.at].join(' ')+'\n')]
+   const put=(rows:Fact[])=>{
+     const bytes=gzipSync(JSON.stringify(rows),{level:1})
      const size=Buffer.alloc(4);size.writeUInt32LE(bytes.length)
      chunks.push(size,bytes)
    }
+   put(data.support)
+   for(let i=0;i<data.all.length;i+=1000)put(data.all.slice(i,i+1000))
    writeFileSync(tmp,Buffer.concat(chunks),{mode:0o600})
    renameSync(tmp,cache)
  }catch{/* Optional acceleration only. */}
@@ -82,7 +111,7 @@ export function replay(s:Saved){
  return {matches:true,fingerprint,revision:s.data.revision,counts:actual.members.map(x=>x.length)}
 }
 function calculate(db:DatabaseSync,input:Picked):Page{
- let {operation,expected,open,...q}=input
+ let {operation,expected,open,reuse,...q}=input
  let id=open||q.snapshot||'',notice=''
  const load=(key:string)=>{
    const row=db.prepare('SELECT payload FROM investigations WHERE id=?').get(key)
@@ -92,7 +121,8 @@ function calculate(db:DatabaseSync,input:Picked):Page{
  let saved=id?load(id):undefined
  if(open&&saved)q={...saved.result.selection,snapshot:id}
  if(operation==='update'){q={...q,parent:id,snapshot:''};id='';saved=undefined}
- const data=saved?.data??read(db)
+ // Updating a saved investigation asks for current history, so it never reuses older facts.
+ const data=saved?.data??read(db,reuse&&operation!=='update'?expected:'')
  if(operation==='save'||operation==='update'){
    if(operation==='save'&&expected&&expected!==data.revision)throw Error('History changed. Refresh and review before saving.')
    const title=q.title?.trim()||'Investigation'
@@ -115,21 +145,28 @@ function calculate(db:DatabaseSync,input:Picked):Page{
  return {selection:result.selection,blocks:result.blocks,revision:data.revision,at:data.at,notice}
 }
 
-// Only cache read-only pages within the same data revision and calendar day.
+// `stale` tells the pane that the ledger holds newer history than this page, so it can refresh in the background.
 export function explore(db:DatabaseSync,input:Picked):Page{
+ const page=cachedPage(db,input)
+ return !page.selection.snapshot&&page.revision!==live(db)?{...page,stale:true}:page
+}
+// Only cache read-only pages within the same data revision and calendar day.
+function cachedPage(db:DatabaseSync,input:Picked):Page{
  if(input.operation||input.open||input.snapshot||['settings','saved','changes'].includes(input.view||''))return calculate(db,input)
  const zone=input.zone||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'
- const {expected,...selection}=input
- const stamp=transaction(db,()=>({
-   version:'0.7.3',rev:db.prepare('SELECT * FROM explore_revision').get(),
-   status:sources(db).map(s=>[!!s.pending,!!s.requested,s.issues]),
-   today:calendar(zone).day(Date.now()),selection
- }),'read')
+ const {expected,reuse,...selection}=input
+ const stamp=transaction(db,()=>{
+   const current=live(db),saved=reuse?peek(db):null
+   const older=saved&&saved.revision!==current&&usable(saved.revision,current,expected)?saved:null
+   return {version:'0.7.5',rev:older?.revision??current,
+     status:sources(db).map(s=>[!!s.pending,!!s.requested,s.issues]),
+     today:calendar(zone).day(older?.at??Date.now()),selection}
+ },'read')
  const key=hash(stamp)
  const hit=db.prepare('SELECT payload FROM explore_pages WHERE key=?').get(key)
  if(hit)return JSON.parse(String(hit.payload))
  const page=calculate(db,input)
- if(page.revision===String(stamp.rev!.id)+'-'+stamp.rev!.n){
+ if(page.revision===stamp.rev){
    try{transaction(db,()=>{
      db.prepare('INSERT OR REPLACE INTO explore_pages VALUES(?,?)').run(key,JSON.stringify(page))
      db.exec('DELETE FROM explore_pages WHERE rowid NOT IN (SELECT rowid FROM explore_pages ORDER BY rowid DESC LIMIT 32)')

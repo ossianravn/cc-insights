@@ -52,8 +52,11 @@ export function explorePane($:EngineInterface,kit:Kit,s:PaneState,width:number,d
    if(width<50)return <Box key={id} flexDirection="column" gap={term?0:'xs'}>
      {rows.map(r=><Box key={id+r[0]} flexDirection="column">
        <Text>{r[0]}</Text>
-       <Text tabular dimColor>{head[3]==='Change'?r[1]+' → '+r[2]+'   '+minus(r[3]!)
-         :r.slice(1).map((c,i)=>(head.length>2?head[i+1]+' ':'')+minus(c)).join(' · ')}</Text>
+       {head[3]==='Change'?<Text tabular dimColor>{r[1]+' → '+r[2]+'   '+minus(r[3]!)}</Text>
+         // Each figure stays whole: when two do not fit side by side, the second moves to its own line.
+         :<Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+           {r.slice(1).map((c,i)=><Box key={id+r[0]+i} flexShrink={0}><Text tabular dimColor>{(head.length>2?head[i+1]+' ':'')+minus(c)}</Text></Box>)}
+         </Box>}
      </Box>)}
    </Box>
    // Value columns are sized to their longest entry; the table hugs its content instead of spanning the pane.
@@ -91,8 +94,10 @@ export function explorePane($:EngineInterface,kit:Kit,s:PaneState,width:number,d
          {cells.map(c=><Text key={c}>{c}</Text>)}
        </Box></Box>
    }
-   return <Text key={id} weight={b.kind==='heading'?'semibold':undefined} size={b.kind==='heading'?'heading':b.kind==='note'?'footnote':undefined}
+   const prose=<Text key={id} weight={b.kind==='heading'?'semibold':undefined} size={b.kind==='heading'?'heading':b.kind==='note'?'footnote':undefined}
      dimColor={b.kind==='note'}>{b.label}</Text>
+   // A paragraph keeps a readable line length in a wide pane: 64 columns hold about 75 characters in Desktop's font.
+   return width>72&&b.label.length>90?<Box key={id} width={64} flexShrink={1}>{prose}</Box>:prose
  }
  // A gap or a heading starts a section; blocks sharing a `line` id sit in one wrapping row.
  function layout(blocks:Block[]){
@@ -127,7 +132,7 @@ export function explorePane($:EngineInterface,kit:Kit,s:PaneState,width:number,d
          {tab('tab-home','Explore')}{tab('tab-session','This conversation')}{tab('tab-settings','Settings')}
        </Box>
        <Box flexDirection="row" gap={term?1:'xs'} alignItems="center">
-         {e.busy?<Text dimColor size="footnote">Reading local history…</Text>:null}
+         {e.busy||e.reading?<Text dimColor size="footnote">Reading local history…</Text>:null}
          {e.stack.length?<Button key="back" label="Back" variant="secondary" onPress={()=>dispatch('back')}/>:null}
          <Button key="refresh" label={e.error?'Retry':'Refresh'} variant="secondary" onPress={()=>dispatch('refresh')}/>
        </Box>

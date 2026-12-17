@@ -120,6 +120,34 @@ test('shared path weights reverse the pooled direction and versions stay context
  assert.deepEqual(m.rows.map(rs=>measure(rs,'output').mean),[140,234])
  assert.equal(events(population([row(1,{version:'1'}),row(2,{version:'2',project:'other'}),row(3,{version:'1'})],{},now)).length,2)
 })
+test('page changes reuse history at least as new as the page shown; refresh and saved updates read current history',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'reuse-')),file=join(dir,'fixture.jsonl'),db=openLedger(join(dir,'ledger.sqlite'))
+ t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true})})
+ const add=(id:number)=>{
+   appendFileSync(file,JSON.stringify({type:'assistant',sessionId:'s',timestamp:new Date(now).toISOString(),
+     message:{id:'m'+id,model:'m',stop_reason:'end_turn',content:[],usage:{output_tokens:10}}})+'\n')
+   importHistory(db,[file])
+ }
+ const q={zone:'UTC',period:'all',view:'home'}
+ const count=(p:{blocks:{label:string}[]})=>Number(/^(\d+) requests in local history/.exec(p.blocks.map(b=>b.label).find(l=>/in local history/.test(l))!)![1])
+ add(1);const first=explore(db,q);assert.equal(count(first),1);assert.ok(!first.stale)
+ add(2)
+ const moved=explore(db,{...q,view:'coverage',reuse:'1',expected:first.revision})
+ assert.deepEqual([count(moved),moved.revision,moved.at,moved.stale],[1,first.revision,first.at,true])
+ // Without a page on screen there is nothing to stay consistent with.
+ const refreshed=explore(db,{...q,expected:first.revision});assert.equal(count(refreshed),2)
+ add(3)
+ // Another pane's newer read may be reused, but never one older than the page shown.
+ assert.equal(explore(db,{...q,reuse:'1',expected:first.revision}).revision,refreshed.revision)
+ const saved=explore(db,{...q,view:'summary',operation:'save',reuse:'1',expected:refreshed.revision})
+ assert.equal(saved.revision,refreshed.revision)
+ const updated=explore(db,{...saved.selection,operation:'update',reuse:'1',expected:saved.revision})
+ assert.notEqual(updated.revision,saved.revision)
+ add(4)
+ const [id,n]=updated.revision.split('-')
+ assert.equal(count(explore(db,{...q,reuse:'1',expected:id+'-'+(Number(n)+1)})),4)
+ assert.equal(count(explore(db,{...q,reuse:'1',expected:''})),4)
+})
 test('actual importer preserves partial evidence, outcomes, old identities, saved membership and offline replay',t=>{
  const dir=mkdtempSync(join(tmpdir(),'explore-')),file=join(dir,'fixture.jsonl'),db=openLedger(join(dir,'ledger.sqlite'))
  t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true})})

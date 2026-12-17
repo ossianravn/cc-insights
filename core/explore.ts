@@ -11,7 +11,7 @@ export type Block={
  // A table's header cells, then one array per row with its label first.
  head?:string[]; rows?:string[][]
 }
-export type Page={selection:Picked,blocks:Block[],revision:string,at:number,notice?:string}
+export type Page={selection:Picked,blocks:Block[],revision:string,at:number,stale?:boolean,notice?:string}
 export const routes:Record<string,string>={
  levels:'Reasoning and output',tokens:'Token consumption',tools:'Tools and working behaviour',
  changes:'Changes and updates',projects:'Differences across projects'
