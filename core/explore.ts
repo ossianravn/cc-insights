@@ -7,7 +7,9 @@ export type Block={
  cells?:string[]; points?:Point[]; selected?:string
  // Layout. A `gap` or a heading starts a new section. Consecutive blocks with the
  // same `line` share one wrapping row. A button without `tone` keeps the plain look.
- line?:string; tone?:'primary'|'secondary'; hint?:string
+ line?:string; tone?:'primary'|'secondary'
+ // A select that waits for a button whose `set` carries `submit`, instead of opening the choice at once.
+ hold?:boolean
  // A table's header cells, then one array per row with its label first.
  head?:string[]; rows?:string[][]
 }
@@ -15,11 +17,6 @@ export type Page={selection:Picked,blocks:Block[],revision:string,at:number,stal
 export const routes:Record<string,string>={
  levels:'Reasoning and output',tokens:'Token consumption',tools:'Tools and working behaviour',
  changes:'Changes and updates',projects:'Differences across projects'
-}
-export const questions:Record<string,string>={
- levels:'Compare thinking levels, then the daily trend',tokens:'Which token types explain the change',
- tools:'Which tools were requested and how they ended',changes:'Versions, settings and unusual days',
- projects:'Whether every project moved, or only the mix'
 }
 export const labels:Record<string,string>={
  output:'Output tokens',reasoning:'Reported reasoning tokens',processed:'Processed tokens',

@@ -21,11 +21,16 @@ Make `node` available to the Claude Code process. If the launcher uses a differe
 
 **Explore** compares the last 30 calendar days with the preceding 30. The first selection uses your busiest recent model and its most common known thinking level. Check the dates and time zone above the comparison. Use **Filters** to focus on a project, source or agent. **View supporting requests** lists both sets of requests. **Measurement coverage** shows how many requests recorded each measure and opens the requests behind each average.
 
+To go deeper, choose a view under **Investigate** and press **Open**:
+
 - **Reasoning and output** compares recorded levels. Choose a level, a daily or weekly interval and an average or median. Inspect a date to see the largest requests and compare without that day.
 - **Token consumption** separates uncached input, cache creation, cache reads and output. The component comparison uses requests with all four counts.
 - **Tools and working behaviour** shows requests for each tool per 100 model requests with complete tool lists. Open outcomes to distinguish reported errors, execution failures, denials and unknown results.
 - **Changes and updates** shows observations and unusual days. A nearby version or setting change alone cannot establish a cause.
 - **Differences across projects** compares all work, paths measured in both periods and both periods weighted by the recent project mix.
+
+Beyond Explore:
+
 - **This conversation** follows the active conversation. Opening an older conversation from a request keeps it separate. **Back** restores the previous investigation.
 - **Settings** shows local sources, import issues, time zone, coverage help and backup controls. A new installation uses the local calendar where available. Migrated UTC choices keep UTC.
 - Run `/insights-probe` for persistence diagnostics. Run `node helper/main.mts report [session-id]` for totals or `node helper/main.mts export [session-id]` for versioned JSONL request records.

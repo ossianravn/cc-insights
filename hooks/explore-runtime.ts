@@ -37,7 +37,7 @@ export async function update($:EngineInterface,s:PaneState,patch:Picked={},mode=
  }
  if(mode==='back')for(const k of Object.keys(q))if(!(k in patch)&&!['active','expected','reuse'].includes(k))delete q[k]
  if(q.submit){
-   for(const b of e.page?.blocks??[])if(b.kind==='input'&&b.key)q[b.key]=e.draft[b.key]??b.value??''
+   for(const b of e.page?.blocks??[])if((b.kind==='input'||b.hold)&&b.key)q[b.key]=e.draft[b.key]??b.value??''
    delete q.submit
  }
  if(patch.level!==undefined&&mode!=='back')q.auto=''

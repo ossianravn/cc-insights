@@ -1,4 +1,4 @@
-import {explain,labels,questions,routes,type Picked} from '../core/explore.ts'
+import {explain,labels,routes,type Picked} from '../core/explore.ts'
 import {builder,cap,diff,fmt,type Builder} from './blocks.mts'
 import {friendly,paths,type Population} from './population.mts'
 import {buckets} from './calendar.mts'
@@ -79,11 +79,11 @@ function landing(b:Builder,p:Population){
  go('Measurement coverage','coverage',{},{tone:'secondary',line:'act'})
  if(q.exclude)go('Restore excluded days','home',{exclude:''},{tone:'secondary',line:'act'})
  if(!q.learned){note(explain,{line:'learn'});go('Got it','home',{learned:'1'},{tone:'secondary',line:'learn'})}
- title('Investigate')
- for(const [v,label] of Object.entries(routes))go(label,v,{},{tone:'secondary',hint:questions[v]})
- go('Summary and save','summary',{},{tone:'secondary',line:'more'})
- go('Saved investigations','saved',{},{tone:'secondary',line:'more'})
- go('What counts as a request?','help',{},{tone:'secondary',line:'more'})
+ b.gap()
+ // A pane older than 0.7.6 opens the choice as soon as it is picked, and its button opens the first one.
+ b.pick('Investigate','view',[...Object.entries(routes),['summary','Summary and save'],['saved','Saved investigations'],
+   ['help','What counts as a request?']],'levels',{hold:true,line:'investigate'})
+ go('Open','levels',{submit:'1'},{tone:'secondary',line:'investigate'})
 }
 export function describe(rows:Fact[]){
  const count=(key:'session'|'project')=>{

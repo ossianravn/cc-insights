@@ -40,12 +40,9 @@ export function explorePane($:EngineInterface,kit:Kit,s:PaneState,width:number,d
    const [k,...v]=key.split(':')
    await go({[k!]:v.join(':'),page:'0'})
  }
- function button(id:string,label:string,tone?:Block['tone'],hint?:string){
+ function button(id:string,label:string,tone?:Block['tone']){
    if(!tone)return action(kit,dispatch,id,label)
-   const variant=tone==='primary'?'primary':'secondary'
-   // Desktop cuts a button's text at its edge, so a hint only fits a wide pane.
-   if(hint&&width>=72)return <Button key={id} variant={variant} onPress={()=>dispatch(id)}>{label+'  '}<Text dimColor>{hint}</Text></Button>
-   return <Button key={id} label={label} variant={variant} onPress={()=>dispatch(id)}/>
+   return <Button key={id} label={label} variant={tone==='primary'?'primary':'secondary'} onPress={()=>dispatch(id)}/>
  }
  function table(b:Block,id:string){
    const head=b.head!,rows=b.rows!
@@ -73,13 +70,16 @@ export function explorePane($:EngineInterface,kit:Kit,s:PaneState,width:number,d
  }
  function draw(b:Block,i:number){
    const id='b-'+i,k=b.key!
-   if(b.kind==='button')return button(id,b.label,b.tone,b.hint)
+   if(b.kind==='button')return button(id,b.label,b.tone)
    if(b.kind==='table')return table(b,id)
    if(b.kind==='field')return <Box key={id} flexDirection="row">
      <Box width={12} flexShrink={0}><Text dimColor>{b.label}</Text></Box>
      <Box flexShrink={1}><Text>{b.value}</Text></Box>
    </Box>
-   if(b.kind==='select')return pagedSelect(s,kit,dispatch,k,b.label,b.options!,b.value)
+   if(b.kind==='select'){
+     const hold=async(picked:string)=>{e.draft[k]=picked.slice(k.length+1);$.ui.invalidate('ui.render')}
+     return pagedSelect(s,kit,b.hold?hold:dispatch,k,b.label,b.options!,b.hold?e.draft[k]??b.value:b.value)
+   }
    if(b.kind==='input'){
      const set=(v:string)=>{e.draft[k]=v}
      return <Input key={k} label={b.label} value={e.draft[k]??b.value??''} onInput={set} onSubmit={set}/>
