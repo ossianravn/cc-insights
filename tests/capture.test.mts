@@ -141,6 +141,73 @@ test('reload retries failed writes and a lost acknowledgement produces one copy 
   assert.deepEqual(await deliveryQueue(store, null).read(), { pending: [], gaps: [] });
 });
 
+test('the command is known before startup reaches the database, and waits for the saved selection', async () => {
+  const commands = new Map<string, Handler>();
+  let start: Handler | undefined;
+  const { register } = loadHook<{ register: (on: (...args: unknown[]) => void) => void }>('hooks/register.tsx');
+  register((name, ...args) => {
+    const matcher = args[0] as { command?: string };
+    if (name === 'command.run' && matcher.command) commands.set(matcher.command, args.at(-1) as Handler);
+    if (name === 'session.start') start = args.at(-1) as Handler;
+  });
+  const registered: string[] = [], asked: Record<string, string>[] = [], saved: unknown[] = [];
+  let readSelection = () => {}, finishWrite = () => {};
+  const selectionRead = new Promise<void>(resolve => { readSelection = resolve; });
+  const writeFinished = new Promise<void>(resolve => { finishWrite = resolve; });
+  const store = sharedStore();
+  const engine = {
+    plugin: { root: 'fixture' },
+    store: {
+      ...store,
+      async get(key: string, options?: { isVersioned: boolean }) {
+        if (options?.isVersioned) return store.get(key);
+        await selectionRead;
+        return key === 'insights.explore.v1' ? { model: 'saved-model', zone: 'Europe/Copenhagen' } : undefined;
+      },
+      async set(key: string, value: unknown, condition?: { ifVersion: number }) {
+        if (condition) return store.set(key, value, condition);
+        saved.push(value);
+      },
+    },
+    session: {
+      id: async () => sessionId, info: async () => ({ transcriptPath: '' }),
+      version: async () => ({ version: '2.1.347' }), cwd: async () => 'fixture',
+    },
+    env: { get: async () => undefined }, settings: { read: async () => ({}) }, tool: { list: async () => [] },
+    ui: { log: () => undefined, invalidate: () => undefined, open: async () => ({ isPlaced: true }),
+      scroll: async () => ({}) },
+    command: { register: async ({ name }: { name: string }) => { registered.push(name); } },
+    process: {
+      async run(argv: string[], { stdin }: { stdin: string }) {
+        if (argv[2] === 'capture') { await writeFinished; return { exitCode: 1, stdout: '', stderr: 'synthetic' }; }
+        const selection = JSON.parse(stdin) as Record<string, string>;
+        asked.push(selection);
+        return { exitCode: 0, stdout: JSON.stringify({ blocks: [], selection, at: Date.now() }), stderr: '' };
+      },
+    },
+    clock: { after: () => ({ cancel: () => undefined }), sleep: async () => undefined },
+  };
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const run = commands.get('cc-insights');
+  assert.ok(start && run);
+
+  const starting = start(engine, { surface: 'desktop' }, value => value);
+  await settle();
+  assert.deepEqual(registered, ['cc-insights', 'insights-probe']);
+
+  // Typed while the saved selection is still being read: nothing is asked for, and nothing is saved over it.
+  const opening = run(engine, { args: '' }, value => value);
+  await settle();
+  assert.deepEqual([asked.length, saved.length], [0, 0]);
+  readSelection();
+  await opening; // The database write is still held, so opening did not wait for it.
+  assert.deepEqual(asked.map(({ model, zone, active }) => ({ model, zone, active })),
+    [{ model: 'saved-model', zone: 'Europe/Copenhagen', active: sessionId }]);
+  assert.equal((saved[0] as Record<string, string>).model, 'saved-model');
+  finishWrite();
+  await starting;
+});
+
 test('downstream errors and generator cancellation still pass through the collector', async t => {
   const db = openLedger(':memory:');
   t.after(() => db.close());

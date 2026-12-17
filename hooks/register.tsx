@@ -11,7 +11,7 @@ import { captureError, collectorHost, newCollector } from './capture';
 import { collectConfiguration } from './configuration';
 import { explorePane } from './explore-pane';
 import { fresh,restore,update,openExplore } from './explore-runtime';
-import { newPaneState } from './pane-state';
+import { newPaneState, type PaneState } from './pane-state';
 import {restoreHistory,scheduleHistory} from './history-runtime';
 import { openInsights, readPanePreferences, refreshVisible } from './view-runtime';
 
@@ -46,6 +46,45 @@ async function transcriptTarget($: EngineInterface, sessionId: string): Promise<
   return { sessionId, path: evidenceText(info?.transcriptPath) };
 }
 
+// The engine loads a module only when every function that is passed `$` is declared at the top level of a file.
+async function registerCommands($: EngineInterface) {
+  try {
+    await $.command.register({
+      name: 'cc-insights', description: 'Open recorded token usage and response history',
+      argumentHint: '[session | settings | requests | changes | enrich]', immediate: true,
+    });
+    await $.command.register({
+      name: command,
+      description: 'Check the Insights collector and SQLite helper',
+      argumentHint: '[pane]',
+    });
+  } catch (error) {
+    $.ui.log(`Insights could not register its commands: ${captureError(error)}`, { to: 'debug' });
+  }
+}
+
+async function prepare($: EngineInterface, surface: string | null, insights: PaneState,
+  collector: ReturnType<typeof newCollector>) {
+  const { status } = collector;
+  status.entrypoint = await $.env.get('CLAUDE_CODE_ENTRYPOINT').catch(() => undefined) ?? surface;
+  status.node = await $.env.get('CC_INSIGHTS_NODE').catch(() => undefined) || 'node';
+  status.database = await $.env.get('CC_INSIGHTS_DATA_DIR').catch(() => undefined) || null;
+  insights.node = status.node;
+  insights.terminal = surface === 'terminal';
+  await readPanePreferences($, insights);
+  await restoreHistory($,insights);
+  await restore($,insights);
+  insights.refreshExplore=()=>update($,insights);
+  const identity = await $.session.id().catch(() => null);
+  if (identity) {
+    insights.explore!.session=identity;
+    const target=await transcriptTarget($,identity);
+    collector.setTarget(target);
+    insights.history.active=target.path??undefined;
+  }
+  return identity;
+}
+
 export const register: Register = on => {
   const insights = newPaneState();
   insights.explore=fresh();
@@ -61,39 +100,24 @@ export const register: Register = on => {
   let latestConfiguration: ConfigurationSample | null = null;
   let client = { clientVersion: null as string | null, builtAt: null as string | null };
 
+  // Settles once the saved selection and this session's identity are known. A command that ran earlier would open
+  // the defaults and save them over the user's selection.
+  let ready: Promise<string | null> = Promise.resolve(null);
+
   on('session.start', async ($, event, next) => {
-    status.entrypoint = await $.env.get('CLAUDE_CODE_ENTRYPOINT').catch(() => undefined) ?? event.surface;
-    status.node = await $.env.get('CC_INSIGHTS_NODE').catch(() => undefined) || 'node';
-    status.database = await $.env.get('CC_INSIGHTS_DATA_DIR').catch(() => undefined) || null;
-    insights.node = status.node;
-    insights.terminal = event.surface === 'terminal';
-    await readPanePreferences($, insights);
-    await restoreHistory($,insights);
-    await restore($,insights);
-    insights.refreshExplore=()=>update($,insights);
+    // The engine waits for this hook at startup but not after a fresh load, which Desktop often does just before the
+    // first prompt. A command registered after the database work below was unknown when it was the first thing typed.
+    const commands = registerCommands($);
+    ready = prepare($, event.surface, insights, collector);
+    await commands;
+    const identity = await ready;
     const version = await $.session.version().catch(() => null);
     client = { clientVersion: evidenceText(version?.version), builtAt: evidenceText(version?.builtAt) };
-    const identity = await $.session.id().catch(() => null);
-    if (identity) {
-      insights.explore!.session=identity;
-      const target=await transcriptTarget($,identity);
-      collector.setTarget(target);
-      insights.history.active=target.path??undefined;
-    }
     scheduleHistory($,insights);
     latestConfiguration = await collectConfiguration($, client);
     const host = collectorHost($, insights);
     await collector.save(host, { kind: 'configuration', sample: latestConfiguration }, identity ?? undefined);
     await collector.boundary(host);
-    await $.command.register({
-      name: 'cc-insights', description: 'Open recorded token usage and response history',
-      argumentHint: '[session | settings | requests | changes | enrich]', immediate: true,
-    });
-    await $.command.register({
-      name: command,
-      description: 'Check the Insights collector and SQLite helper',
-      argumentHint: '[pane]',
-    });
     return next(event);
   });
 
@@ -236,8 +260,10 @@ export const register: Register = on => {
     }
   });
 
-  on('command.run', { command: 'cc-insights' }, async ($, event) =>
-    event.args.trim()==='enrich'?openInsights($,insights,'enrich'):openExplore($,insights,event.args.trim()));
+  on('command.run', { command: 'cc-insights' }, async ($, event) => {
+    await ready;
+    return event.args.trim()==='enrich'?openInsights($,insights,'enrich'):openExplore($,insights,event.args.trim());
+  });
 
   on('ui.render', { component: 'Pane', requestId: 'insights-usage' }, async ($, event) =>
     explorePane($,$.ui.resolve(event),insights,event.props.bodyColumns||event.viewport?.columns||44,
@@ -263,6 +289,7 @@ export const register: Register = on => {
   });
 
   on('command.run', { command: 'insights-probe' }, async ($, event) => {
+    await ready;
     if (event.args.trim() === 'pane') {
       await $.ui.open({ id: pane, title: 'Insights data status', focus: true, closeOnEscape: true, rows: 8 });
       return { text: 'Opened Insights data status.' };
