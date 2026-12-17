@@ -4,7 +4,7 @@ import {calendar,periods,type Range} from './calendar.mts'
 import {group} from './measures.mts'
 export const inside=(r:Fact,p:Range|null)=>!!p&&r.end!=null&&r.end>=p.start&&r.end<p.end
 export const paths=(q:Picked):string[]=>q.paths?JSON.parse(q.paths):[]
-export const friendly=(m:string)=>m.replace(/^claude-(opus|sonnet|haiku)-(\d+)-(\d+)$/i,(_,s,a,b)=>s[0].toUpperCase()+s.slice(1)+' '+a+'.'+b)
+export const friendly=(m:string)=>m.replace(/^claude-(opus|sonnet|haiku|fable)-(\d+)-(\d+)$/i,(_,s,a,b)=>s[0].toUpperCase()+s.slice(1)+' '+a+'.'+b)
 export function population(all:Fact[],input:Picked,now:number,support:Fact[]=[]){
  let local='UTC'
  try{local=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'}catch{/* UTC remains available */}

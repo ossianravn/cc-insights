@@ -5,6 +5,7 @@ import {buckets} from './calendar.mts'
 import {change,group,measure} from './measures.mts'
 import type {Fact} from './facts.mts'
 import {investigate} from './investigate.mts'
+import {record,request} from './request-page.mts'
 export type Inventory={sources:Record<string,unknown>[],issues:Record<string,unknown>[],saved:Record<string,unknown>[],unfinished:number,platform:string,write:number}
 const monthDay=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',timeZone:'UTC'})
 // "Nov 7 – Dec 6, 2026" for two calendar days given as YYYY-MM-DD.
@@ -137,7 +138,7 @@ export function render(p:Population,inventory:Inventory){
  const {q,all,selected,dates}=p,b=builder(q),{blocks,title,text,note,go,input,pick,metric,records}=b
  const status=inventory.sources.some(s=>s.pending||s.requested)?'Indexing local history. Results may change.'
    :fmt(all.length)+' requests in local history'+(inventory.issues.length?' · '+inventory.issues.length+' source issues':'')
- const standalone=['settings','session','saved','help','request','conversation'].includes(q.view!)
+ const standalone=['settings','session','saved','help','request','record','conversation'].includes(q.view!)
  if(!all.length&&!standalone){
    title('Reading local Claude Code history')
    text('Results appear as requests are saved. Collection continues in the background.')
@@ -215,26 +216,8 @@ export function render(p:Population,inventory:Inventory){
    input('Earlier start','from',dates.earlier?.a);input('Earlier through','through',dates.earlier?.b)
    go('Use both date ranges','home',{period:'custom',compare:'custom',submit:'1'});break
  case 'records':records(selected.flat().reverse());break
- case 'request':{
-   const r=p.turnRows.find(r=>String(r.id)===q.id)
-   if(!r){text('Request unavailable in this snapshot.');break}
-   title(r.model+' / '+cap(r.level)+' / '+r.evidence)
-   text(r.end==null?'Undated':p.cal.instant(r.end))
-   text(fmt(r.output)+' output / '+fmt(r.reasoning)+' reasoning / '+fmt(r.processed)+' processed')
-   text('Other output / '+fmt(measure([r],'other').value))
-   text('Uncached '+fmt(r.input)+' / cache creation '+fmt(r.write)+' / cache reads '+fmt(r.read))
-   title('Tools and outcomes')
-   if(!r.tools.length)note(r.complete?'No tools requested':'Tool list unavailable')
-   for(const t of r.tools)note(t.name+' / '+t.outcome+' / '+(t.ms==null?'time unknown':t.ms+' ms'))
-   title('Conversation and context')
-   if(r.session)go('Open historical conversation','conversation',{session:r.session})
-   if(r.session)go('Surrounding requests','surrounding',{session:r.session})
-   if(r.project)go('Investigate this project','home',{paths:JSON.stringify([r.project])})
-   go('Investigate this origin','home',{origin:r.scope})
-   title('Original identifiers and evidence')
-   for(const [key,v] of Object.entries(r))note(key+'   '+(v==null?'Unknown':JSON.stringify(v)))
-   break
- }
+ case 'request':request(b,p);break
+ case 'record':record(b,p);break
  default:investigate(b,p,inventory)
  }
  if(q.detail)blocks.splice(0,blocks.length,...b.details)

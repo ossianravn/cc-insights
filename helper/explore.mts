@@ -102,11 +102,14 @@ function analyses(data:Data,q:Picked){
  }))
 }
 type Saved=ReturnType<typeof snapshot>
+// The fingerprint covers the whole saved file. The comparison leaves out `blocks`, the wording and layout of the
+// page, so an investigation exported before a page was redesigned still replays.
+const figures=({blocks,...result}:Saved['result'])=>result
 export function replay(s:Saved){
  const {fingerprint,...body}=s
  if(hash(body)!==fingerprint)throw Error('The saved evidence fingerprint does not match.')
  const actual=compute(s.data,s.result.selection)
- if(hash(actual)!==hash(s.result))throw Error('The replay differs from the saved result.')
+ if(hash(figures(actual))!==hash(figures(s.result)))throw Error('The replay differs from the saved result.')
  if(hash(analyses(s.data,s.result.selection))!==hash(s.evidence))throw Error('Supporting analyses differ.')
  return {matches:true,fingerprint,revision:s.data.revision,counts:actual.members.map(x=>x.length)}
 }
@@ -146,8 +149,9 @@ function calculate(db:DatabaseSync,input:Picked):Page{
 }
 
 // `stale` tells the pane that the ledger holds newer history than this page, so it can refresh in the background.
-export function explore(db:DatabaseSync,input:Picked):Page{
- const page=cachedPage(db,input)
+// `look` carries a choice whose options each set their own values, such as a project for one and an agent for another.
+export function explore(db:DatabaseSync,{look,...input}:Picked):Page{
+ const page=cachedPage(db,look?{...input,...JSON.parse(look)}:input)
  return !page.selection.snapshot&&page.revision!==live(db)?{...page,stale:true}:page
 }
 // Only cache read-only pages within the same data revision and calendar day.
@@ -158,7 +162,7 @@ function cachedPage(db:DatabaseSync,input:Picked):Page{
  const stamp=transaction(db,()=>{
    const current=live(db),saved=reuse?peek(db):null
    const older=saved&&saved.revision!==current&&usable(saved.revision,current,expected)?saved:null
-   return {version:'0.7.7',rev:older?.revision??current,
+   return {version:'0.7.8',rev:older?.revision??current,
      status:sources(db).map(s=>[!!s.pending,!!s.requested,s.issues]),
      today:calendar(zone).day(older?.at??Date.now()),selection}
  },'read')

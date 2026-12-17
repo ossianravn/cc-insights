@@ -8,7 +8,8 @@ export type Fact={
  complete:boolean,tools:Tool[],day:string,settings:string|null,configuration:number|null,assignment:number|null,
  marker:string|null,cache:number|null,match:string|null,association:string|null,source:string|null,issue:string|null,
  assignmentState?:string|null,assignmentId?:number|null,assignmentEnvironment?:string|null,snapshotId?:number|null,
- conflicts:string,identity:string,message:string|null,provider:string|null,reasoningSource:string|null
+ conflicts:string,identity:string,message:string|null,provider:string|null,reasoningSource:string|null,
+ completion?:string|null,requested?:string|null,record?:string|null
 }
 export function classify(r:Pick<Fact,'state'|'effort'|'observed'>){
  if(r.state==='conflict')return {level:'Conflicting',evidence:'conflicting'}

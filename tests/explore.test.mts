@@ -148,6 +148,22 @@ test('page changes reuse history at least as new as the page shown; refresh and 
  assert.equal(count(explore(db,{...q,reuse:'1',expected:id+'-'+(Number(n)+1)})),4)
  assert.equal(count(explore(db,{...q,reuse:'1',expected:''})),4)
 })
+test('a request says what it cost and how its calls ended, and each further choice opens its own selection',t=>{
+ const tools=[{id:'a',name:'Read',outcome:'succeeded'},{id:'b',name:'mcp__mail__send',outcome:'reported_error'}]
+ const tokens={input:2,write:1000,read:99000,output:300,reasoning:40,processed:100302}
+ const page=render(population([row(1,{...tokens,tools}),row(2,tokens)],{zone:'UTC',view:'request',id:'1'},now),inventory).blocks
+ assert.equal(page.find(b=>b.kind==='text')!.label,'Claude read 100,002 tokens of context and wrote 300, of which 40 were reasoning. It asked for 2 tool calls: 1 failed and 1 succeeded.')
+ const calls=page.find(b=>b.key==='asked')!
+ assert.deepEqual([calls.rows,calls.open!.map(o=>o.tool)],[[['Read','Succeeded','–'],['send','Failed','–']],['Read','mcp__mail__send']])
+ const dir=mkdtempSync(join(tmpdir(),'request-')),file=join(dir,'fixture.jsonl'),db=openLedger(join(dir,'ledger.sqlite'))
+ t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true})})
+ writeFileSync(file,JSON.stringify({type:'assistant',sessionId:'s',timestamp:new Date(now).toISOString(),
+   message:{id:'m1',model:'m',stop_reason:'end_turn',content:[],usage:{output_tokens:10}}})+'\n')
+ importHistory(db,[file])
+ const shown=explore(db,{zone:'UTC',period:'all',view:'request',id:String(facts(db)[0]!.id)}),further=shown.blocks.find(b=>b.key==='look')!
+ const opened=explore(db,{...shown.selection,look:further.options!.find(o=>o.label==='The whole conversation')!.value})
+ assert.deepEqual([opened.selection.view,opened.selection.session,opened.selection.look],['conversation','s',undefined])
+})
 test('actual importer preserves partial evidence, outcomes, old identities, saved membership and offline replay',t=>{
  const dir=mkdtempSync(join(tmpdir(),'explore-')),file=join(dir,'fixture.jsonl'),db=openLedger(join(dir,'ledger.sqlite'))
  t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true})})

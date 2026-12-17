@@ -129,11 +129,6 @@ export function investigate(b:Builder,p:Population,i:Inventory){
  case 'settings':return settings(b,p,i)
  case 'summary':return summary(b,p)
  case 'conversation':case 'session':return conversation(b,p)
- case 'surrounding':{
-   const list=p.all.filter(r=>r.session===q.session),at=list.findIndex(r=>String(r.id)===q.id)
-   b.title('Nearby requests in conversation order')
-   b.records(list.slice(Math.max(0,at-2),at+3));return
- }
  case 'tokens':return tokens(b,p)
  case 'tools':return tools(b,p)
  case 'tool':return tool(b,p)

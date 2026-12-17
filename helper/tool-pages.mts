@@ -8,7 +8,7 @@ const tenth=(v:number)=>v.toLocaleString('en-US',{minimumFractionDigits:1,maximu
 const one=(v:number|null|undefined)=>v==null?'–':!v?'0':v<.05?'<0.1':tenth(v)
 const plus=(v:number)=>Math.abs(v)<.05?'0':(v>0?'+':'')+tenth(v)
 const part=(v:number|null|undefined)=>v==null?'–':one(v)+'%'
-const took=(ms:number|null|undefined)=>ms==null?'–':ms<1000?Math.round(ms)+' ms':ms<60000?tenth(ms/1000)+' s'
+export const took=(ms:number|null|undefined)=>ms==null?'–':ms<1000?Math.round(ms)+' ms':ms<60000?tenth(ms/1000)+' s'
  :Math.floor(ms/60000)+'m '+Math.floor(ms%60000/1000)+'s'
 function moved(a:number|null|undefined,c:number|null|undefined){
  if(a==null||c==null||!a&&!c)return '–'
@@ -97,7 +97,7 @@ export function tools(b:Builder,p:Population){
  b.note(basis(p)+' Failed is the share of recent calls that ended in an error.')
  further(b)
 }
-const results:[string,string,(t:Tool)=>boolean][]=[['failed','Failed',error],['succeeded','Succeeded',t=>t.outcome==='succeeded'],
+export const results:[string,string,(t:Tool)=>boolean][]=[['failed','Failed',error],['succeeded','Succeeded',t=>t.outcome==='succeeded'],
  ['denied','Denied',t=>t.outcome==='denied'],['unresolved','No result',t=>t.outcome==='unresolved'],['conflict','Unclear',t=>t.outcome==='conflict']]
 const listed=200
 // One tool, or every tool when none is chosen: the comparison, each day, and the calls themselves.
