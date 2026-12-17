@@ -2,7 +2,7 @@ import {explain,labels} from '../core/explore.ts'
 import {fmt,cap,diff,type Builder} from './blocks.mts'
 import {population,type Population} from './population.mts'
 import {describe,type Inventory} from './explore-page.mts'
-import {tokens} from './token-analysis.mts'
+import {tokenPage} from './token-page.mts'
 import {projects,origins,mix,weights} from './project-analysis.mts'
 import {results,timing,affected} from './tool-analysis.mts'
 import {tools,tool} from './tool-pages.mts'
@@ -129,7 +129,7 @@ export function investigate(b:Builder,p:Population,i:Inventory){
  case 'settings':return settings(b,p,i)
  case 'summary':return summary(b,p)
  case 'conversation':case 'session':return conversation(b,p)
- case 'tokens':return tokens(b,p)
+ case 'tokens':return tokenPage(b,p)
  case 'tools':return tools(b,p)
  case 'tool':return tool(b,p)
  case 'outcomes':return results(b,p)

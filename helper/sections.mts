@@ -1,9 +1,13 @@
 import type {Picked} from '../core/explore.ts'
-import {fmt,type Builder} from './blocks.mts'
+import {cap,fmt,grew,part,points,whole,type Builder,type Pair} from './blocks.mts'
 import {buckets} from './calendar.mts'
-import {group} from './measures.mts'
+import {group,measure,paired,sum,value} from './measures.mts'
 import type {Fact} from './facts.mts'
-import type {Population} from './population.mts'
+import {namedLevel,type Population} from './population.mts'
+// " at Xhigh" for a sentence or heading about the level in focus, and nothing when every level is included.
+export function atLevel(level=''){
+ return !level||level==='*'?'':' at '+(namedLevel(level)?'':'level ')+cap(level)
+}
 // Sections shared by the pages that follow one measure: its chart, its versions and the records behind it.
 // `at` reads the measure from one day's or week's requests, and `average` is its value over each whole period.
 export function chart(b:Builder,p:Population,label:string,at:(rows:Fact[])=>{value:number|null,n:number},average:(number|null)[],statistic?:string){
@@ -48,3 +52,38 @@ export const stamps=(zone:string)=>{
 }
 export const folder=(path:string)=>path.split(/[\\/]/).filter(Boolean).at(-1)??path
 export const opened=(r:Fact):Picked=>({view:'request',id:String(r.id),page:'0',detail:''})
+// What share of all tokens the largest twentieth of the requests holds.
+export function top(rows:Fact[],k:string){
+ const v=rows.flatMap(r=>value(r,k)??[]).sort((x,y)=>y-x),total=sum(v)
+ return v.length<100||!total?null:100*sum(v.slice(0,Math.round(v.length/20)))/total
+}
+// Reasoning as a share of output, over requests that recorded both.
+export function reasoned(rows:Fact[]){
+ const both=rows.filter(paired),output=sum(both.map(r=>r.output!))
+ return output?100*sum(both.map(r=>r.reasoning!))/output:null
+}
+export type Figure=(v:number|null|undefined)=>string
+// Everything below the comparison on a page about tokens per request: one measure by day, how much the requests differ,
+// each version of Claude Code, and the requests themselves. `pair` holds the requests that count, and `shares` adds rows.
+export function follow(b:Builder,p:Population,o:{view:string,k:string,pair:Pair,label:string,at:string,show?:Figure,
+ shares:[string,(rows:Fact[])=>number|null][],note?:string|false,head:string[],cells:(r:Fact)=>string[],most:string,more?:{value:string,label:string,keep:(r:Fact)=>boolean}[]}){
+ const {view,k,pair,label,at,show=whole}=o,compare=!!p.dates.earlier,median=p.q.chartStat==='median'
+ const used=new Set(pair.flat()),now=pair.map(rows=>measure(rows,k)),[a,c]=now as [ReturnType<typeof measure>,ReturnType<typeof measure>]
+ const read=(m:typeof a)=>median?m.median:m.value
+ b.gap()
+ for(const [chartStat,word] of [['','Average'],['median','Median']] as const)b.go(word,view,{chartStat},{tone:(chartStat==='median')===median?'primary':'secondary',line:'stat'})
+ thin(b,chart(b,p,label+at,rows=>{const m=measure(rows.filter(r=>used.has(r)),k);return {value:read(m),n:m.n}},now.map(read),median?'median':undefined))
+ const row=(title:string,x:string,y:string,d:string)=>compare?[title,x,y,d]:[title,y]
+ const tokens=(title:string,m:'median'|'p90')=>row(title,show(a[m]),show(c[m]),grew(a[m],c[m]))
+ const percent=(title:string,read:(rows:Fact[])=>number|null)=>{const [x,y]=pair.map(read);return row(title,part(x),part(y),points(x,y))}
+ b.title('How much requests differ'+at)
+ b.table('How much requests differ',row('','Earlier','Recent','Change'),[tokens('Median request','median'),tokens('Nine in ten stay below','p90'),
+   percent('Share held by the largest 5%',rows=>top(rows,k)),...o.shares.map(([title,read])=>percent(title,read)),row('Requests measured',fmt(a.n),fmt(c.n),'')])
+ if(o.note)b.note(o.note)
+ versions(b,pair.flat(),['Requests','Average','Median'],rows=>{const m=measure(rows,k);return m.n<20?null:[fmt(m.n),show(m.value),show(m.median)]},label+at)
+ const rows=pair.flat().filter(r=>value(r,k)!=null).reverse(),stamp=stamps(p.q.zone!),ordered=rows.map((_,i)=>i).sort((x,y)=>value(rows[y]!,k)!-value(rows[x]!,k)!||x-y)
+ b.title('Requests'+at)
+ listing(b,'Requests',['When',...o.head],rows,[{value:'largest',label:o.most,rows:ordered},{value:'latest',label:'Latest',rows:rows.map((_,i)=>i)},
+   ...(o.more??[]).map(({keep,...v})=>({...v,rows:rows.flatMap((r,i)=>keep(r)?[i]:[])})).filter(v=>v.rows.length)],{
+   cells:r=>[stamp(r),...o.cells(r)],after:r=>r.project?folder(r.project):'',open:opened},'requests','requests')
+}

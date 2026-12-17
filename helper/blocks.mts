@@ -21,6 +21,10 @@ export function moved(a:number|null|undefined,c:number|null|undefined){
  // Beyond ten times, a percentage is harder to read than the factor.
  return !a?'New':c/a>=10?fmt(c/a,0)+'×':plus(100*(c-a)/a)+'%'
 }
+// A change from zero has no percentage.
+export const grew=(a:number|null|undefined,c:number|null|undefined)=>a?moved(a,c):'–'
+// "401.9M" or "1.10B" for totals too long to read digit by digit.
+export const short=(v:number|null|undefined)=>v==null?'–':v>=1e9?(v/1e9).toFixed(2)+'B':v>=1e6?(v/1e6).toFixed(1)+'M':fmt(v,0)
 // ", up 39% from 164.0" for a sentence that has just named the recent value.
 export function since(a:number|null,c:number|null,show=one){
  if(a==null||c==null)return ''

@@ -96,6 +96,25 @@ test('every level is compared in one table, and the page says what its averages 
  // With one level there is nothing to choose.
  assert.ok(!draw(rows.filter(r=>r.level==='high')).find(b=>b.kind==='table')!.open)
 })
+test('the four parts of a request add up, per request and in total, and cache misses are found',()=>{
+ const made=(id:number,[input,write,read,output]:number[],extra:Partial<Fact>={})=>row(id,{input,write,read,output,processed:input!+write!+read!+output!,...extra})
+ const before={end:now-8*day},after={end:now-day}
+ const rows=[made(1,[10,20,100,70],before),made(2,[20,40,200,140],before),row(3,{...before,write:50,read:300,output:200}),made(4,[8,16,80,56],after),made(5,[12,24,120,84],after)]
+ const draw=(list:Fact[],q={})=>render(population(list,{zone:'UTC',view:'tokens',period:'7',...q},now),inventory).blocks
+ const said=(b:ReturnType<typeof draw>)=>b.map(x=>x.label).join('\n'),table=(b:ReturnType<typeof draw>,name:string)=>b.find(x=>x.kind==='table'&&x.label===name)!
+ const each=draw(rows),total=draw(rows,{tokenBasis:'total',tokenPart:'read'})
+ assert.match(said(each),/Claude processed 200 tokens per request at High on average, down 33% from 300\. 77% of the context came from the cache\. Per request, cache reads fell by 50 tokens, output fell by 35, cache creation fell by 10 and uncached input fell by 5\./)
+ assert.deepEqual(table(each,'Tokens').rows,[['All tokens','300','200','-33.3%','100%'],['Cache reads','150','100','-33.3%','50.0%'],['Cache creation','30','20','-33.3%','10.0%'],
+   ['Output','105','70','-33.3%','35.0%'],['Uncached input','15','10','-33.3%','5.0%']])
+ assert.match(said(each),/1 request lacks one of the counts and is left out/)
+ assert.match(said(total),/Claude processed 400 tokens in 2 requests at High, down 33% from 600\. There were about as many requests, and each processed 33% fewer tokens\./)
+ assert.deepEqual(table(total,'Tokens').rows![1],['Cache reads','300','200','-33.3%','50.0%']);assert.deepEqual(table(total,'Tokens').after,['','shown below','','',''])
+ assert.deepEqual(table(total,'Recent conversations').rows!.map(r=>r.slice(1)),[['2','200','100.0%']])
+ // A conversation's first request has nothing to read from the cache yet, so it is no miss.
+ const cold=draw([...rows,made(6,[0,30000,0,0],after),made(7,[0,30000,0,0],{...after,session:'new'})]),list=table(cold,'Requests')
+ assert.deepEqual(list.views!.find(v=>v.value==='missed')!.rows.map(i=>list.open![i]!.id),['6'])
+ assert.ok(!table(each,'Requests').views!.some(v=>v.value==='missed'))
+})
 test('weekly values pool individual requests, zero is measured, percentiles interpolate',()=>{
  const rows=[row(1,{end:now-day,reasoning:0}),row(2,{end:now-day,reasoning:100}),row(3,{reasoning:200}),row(4)]
  const p=population(rows,{zone:'UTC',view:'trend',unit:'week',stat:'median'},now)

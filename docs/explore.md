@@ -6,7 +6,7 @@ Explore keeps an exact model ID, recorded thinking focus, project paths, origin,
 
 Dates include the displayed last calendar day. The stored end instant is exclusive. Local midnight follows the named time zone, including daylight saving. Changing zones resolves excluded dates again. Daily and Monday-based weekly averages pool measured requests. Percentiles interpolate at (n - 1) times the requested fraction. Relative change is undefined from zero. Differences in rates use percentage points.
 
-Processed tokens add uncached input, cache creation, cache reads and output. Repeated context counts each time. Reported reasoning is part of compatible output. Other output subtracts reasoning on each valid pair. The component table requires every component. Independent totals can cover more requests.
+Processed tokens add uncached input, cache creation, cache reads and output. Repeated context counts each time. Reported reasoning is part of compatible output. Other output subtracts reasoning on each valid pair. Token consumption counts only requests that recorded every component. A request missed the cache when its context was 20,000 tokens or more and under half of it came from the cache. The first request of a conversation or a subagent does not count as a miss.
 
 Tool frequency divides distinct requested invocations by requests with complete proposal evidence and multiplies by 100. Named tools use the same denominator. The importer revisits available old files once to recover completeness. Missing or malformed lists stay uncertain. A linked native execution failure refines a reported error. Denials, conflicting results and unresolved calls stay outside the failure denominator. Older native call errors may lack execution-stage evidence.
 

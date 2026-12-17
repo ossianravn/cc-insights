@@ -205,8 +205,8 @@ export function render(p:Population,inventory:Inventory){
  default:investigate(b,p,inventory)
  }
  if(q.detail)blocks.splice(0,blocks.length,...b.details)
- // These two pages offer saving among their own choices.
- else if(routes[q.view!]&&!['levels','tools'].includes(q.view!)||['day','trend','outcomes','origins','timing'].includes(q.view!))
+ // These pages offer saving among their own choices.
+ else if(routes[q.view!]&&!['levels','tokens','tools'].includes(q.view!)||['day','trend','outcomes','origins','timing'].includes(q.view!))
    go('Summary and save','summary',{question:q.view!})
  }
  if(q.view!=='settings'){b.gap();note(status,{line:'status'});go('Details','settings',{},{tone:'secondary',line:'status'})}
