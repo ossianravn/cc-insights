@@ -4,7 +4,7 @@ export type Point={date:string,end:string,value:number|null,n:number}
 export type Block={
  kind:'heading'|'text'|'note'|'button'|'select'|'input'|'row'|'plot'|'table'|'field'|'gap'
  label:string; set?:Picked; key?:string; value?:string; options?:{label:string,value:string}[]
- cells?:string[]; points?:Point[]; selected?:string
+ cells?:string[]; points?:Point[]
  // Layout. A `gap` or a heading starts a new section. Consecutive blocks with the
  // same `line` share one wrapping row. A button without `tone` keeps the plain look.
  line?:string; tone?:'primary'|'secondary'
@@ -16,7 +16,7 @@ export type Block={
  // Long tables are searched, ordered and lengthened in the pane, without a request. `views` lists row indexes in
  // order, the first `pinned` rows stay on top, and `find` labels the search field. Such a table needs a `key`.
  views?:{value:string,label:string,rows:number[]}[]; pinned?:number; find?:string
- // A plot with `average` draws one bar per point: an earlier group and, from the date `split` on, a recent one.
+ // A plot draws one bar per point. `average` holds one value for each group of bars: an earlier group and, from the date `split` on, a recent one.
  // `statistic` names what `average` holds when it is another figure, such as a median.
  split?:string; average?:(number|null)[]; statistic?:string
  // Text quoted from a program, with its own line breaks.

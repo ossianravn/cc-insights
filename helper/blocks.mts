@@ -13,6 +13,8 @@ export function diff(a:number|null,b:number|null,rate=false){
 export const tenth=(v:number)=>v.toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1})
 export const one=(v:number|null|undefined)=>v==null?'–':!v?'0':v<.05?'<0.1':tenth(v)
 export const whole=(v:number|null|undefined)=>v==null?'–':fmt(v,0)
+// Token counts are whole, except the very small ones.
+export const tokens=(v:number|null|undefined)=>v!=null&&v<10?one(v):whole(v)
 export const part=(v:number|null|undefined)=>v==null?'–':one(v)+'%'
 const plus=(v:number)=>Math.abs(v)<.05?'0':(v>0?'+':'')+tenth(v)
 export const points=(a:number|null|undefined,c:number|null|undefined)=>a==null||c==null?'–':plus(c-a)+' pp'

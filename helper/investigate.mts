@@ -6,9 +6,9 @@ import {tokenPage} from './token-page.mts'
 import {projects,origins,mix,weights} from './project-analysis.mts'
 import {results,timing,affected} from './tool-analysis.mts'
 import {tools,tool} from './tool-pages.mts'
-import {timeline,day,eventDetail,unusual} from './timeline.mts'
+import {slice,reference} from './day-page.mts'
+import {timeline,eventDetail,unusual} from './timeline.mts'
 import {group,measure,ofTool,turns} from './measures.mts'
-import {shift} from './calendar.mts'
 function summary(b:Builder,p:Population){
  const {q,selected}=p,{title,text,note,go,metric,input}=b
  title(q.title||'What the records show')
@@ -140,16 +140,9 @@ export function investigate(b:Builder,p:Population,i:Inventory){
  case 'origins':return origins(b,p)
  case 'changes':return timeline(b,p)
  case 'event':return eventDetail(b,p)
- case 'day':return day(b,p)
- case 'week':
-   b.title(q.date+' through '+q.until)
-   for(let d=q.date!;d<=q.until!;d=shift(d,1))b.go(d,'day',{date:d})
-   return
- case 'reference':{
-   const f=unusual(p).find(x=>x.date===q.date&&x.k===q.referenceMetric)
-   b.title('Reference days, including history outside the selection')
-   b.records(p.all,new Set(f?.reference.flatMap(x=>x.ids)));return
- }
+ // A pane opened before 0.8.3 asks for the requests behind one day or week as `bucket`.
+ case 'day':case 'week':case 'bucket':return slice(b,p)
+ case 'reference':return reference(b,p)
  case 'turn':{
    const members=p.turnRows.filter(r=>JSON.stringify([r.session,r.agent,r.turn])===q.turnKey)
    b.title('All linked steps in completion order')

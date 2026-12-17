@@ -10,20 +10,22 @@ export function atLevel(level=''){
 }
 // Sections shared by the pages that follow one measure: its chart, its versions and the records behind it.
 // `at` reads the measure from one day's or week's requests, and `average` is its value over each whole period.
-export function chart(b:Builder,p:Population,label:string,at:(rows:Fact[])=>{value:number|null,n:number},average:(number|null)[],statistic?:string){
+export function chart(b:Builder,p:Population,label:string,at:(rows:Fact[])=>{value:number|null,n:number},average:(number|null)[],statistic?:string,weeks=false){
  const {dates,selected}=p,ranges=dates.earlier?[dates.earlier,dates.recent]:[dates.recent],byDay=group(selected.flat(),r=>r.day)
  // More than about two months of days would leave bars too thin to read.
- const weekly=ranges.some(r=>buckets(r,false).length>31)
+ const weekly=weeks||ranges.some(r=>buckets(r,false).length>31)
  const points=ranges.flatMap(r=>buckets(r,weekly).map(x=>({...x,...at([...byDay].flatMap(([d,v])=>d>=x.date&&d<=x.end?v:[]))})))
  b.add('plot',label+', by '+(weekly?'week':'day'),{split:dates.recent.a,average:dates.earlier?average:average.slice(1),...(statistic?{statistic}:{}),points})
  return points
 }
-const monthDay=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',timeZone:'UTC'})
+const short=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',timeZone:'UTC'})
+// "Dec 5" for a calendar day given as YYYY-MM-DD.
+export const monthDay=(d:string)=>short.format(Date.parse(d+'T00:00Z'))
 // A tall bar catches the eye first. When only a few requests are behind it, say so.
 export function thin(b:Builder,points:ReturnType<typeof chart>){
  const known=points.filter(x=>x.value!=null).sort((x,y)=>y.value!-x.value!),[top,next]=known
  if(top&&next&&top.n<30&&top.value!>=1.5*next.value!)
-   b.note('The tallest bar, '+monthDay.format(Date.parse(top.date+'T00:00Z'))+(top.date===top.end?'':' – '+monthDay.format(Date.parse(top.end+'T00:00Z')))+', is the '+
+   b.note('The tallest bar, '+monthDay(top.date)+(top.date===top.end?'':' – '+monthDay(top.end))+', is the '+
      (b.blocks.at(-1)!.statistic??'average')+' of only '+top.n+(top.n===1?' request.':' requests.'))
 }
 // The same measures for each version of Claude Code. Work differs between versions too, so this shows when, not why.
@@ -56,6 +58,18 @@ export const opened=(r:Fact):Picked=>({view:'request',id:String(r.id),page:'0',d
 export function top(rows:Fact[],k:string){
  const v=rows.flatMap(r=>value(r,k)??[]).sort((x,y)=>y-x),total=sum(v)
  return v.length<100||!total?null:100*sum(v.slice(0,Math.round(v.length/20)))/total
+}
+// Which conversations these requests belong to, and how much of a measure each holds. `date` narrows the conversation
+// that a row opens to one day.
+export function conversations(b:Builder,rows:Fact[],o:{label:string,at?:string,most:string,head:string,of:(r:Fact)=>number|null,show:Figure,stamp:(r:Fact)=>string,date?:string}){
+ const all=sum(rows.map(r=>o.of(r)??0))
+ const items=[...group(rows.filter(r=>r.session),r=>r.session!)].map(([session,rs])=>({session,n:rs.length,last:rs.at(-1)!,total:sum(rs.map(r=>o.of(r)??0))}))
+ if(!items.length)return
+ const order=(rank:(x:typeof items[0])=>number)=>items.map((_,i)=>i).sort((x,y)=>rank(items[y]!)-rank(items[x]!)||x-y)
+ b.title(o.label+(o.at??''))
+ listing(b,o.label,['Last request','Requests',o.head,'Share'],items,[{value:'most',label:o.most,rows:order(x=>x.total)},{value:'latest',label:'Latest',rows:order(x=>x.last.end??0)}],{
+   cells:x=>[o.stamp(x.last),fmt(x.n),o.show(x.total),all?part(100*x.total/all):'–'],after:x=>x.last.project?folder(x.last.project):'',
+   open:x=>({view:'conversation',session:x.session,id:'',date:o.date??'',page:'0',detail:''})},'conversations','conversations')
 }
 // Reasoning as a share of output, over requests that recorded both.
 export function reasoned(rows:Fact[]){

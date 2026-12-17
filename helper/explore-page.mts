@@ -1,9 +1,9 @@
 import {explain,labels,routes,type Picked} from '../core/explore.ts'
 import {builder,cap,diff,fmt,type Builder} from './blocks.mts'
 import {byLevel,friendly,paths,type Population} from './population.mts'
-import {buckets} from './calendar.mts'
-import {change,group,measure,ofTool} from './measures.mts'
+import {change,group,measure} from './measures.mts'
 import type {Fact} from './facts.mts'
+import {dayByDay} from './day-page.mts'
 import {investigate} from './investigate.mts'
 import {reasoning} from './reasoning-page.mts'
 import {record,request} from './request-page.mts'
@@ -92,47 +92,6 @@ export function describe(rows:Fact[]){
  }
  return count('session')+' / '+count('project')
 }
-function trend(b:Builder,p:Population){
- const {q,dates,selected}=p,{title,pick,go,text,note,add,metric}=b
- const k=q.metric||'reasoning',name=ofTool(k)?q.tool||'':'',weekly=q.unit==='week'
- const ranges=dates.earlier?[dates.earlier,dates.recent]:[dates.recent]
- const rows=selected.flat(),byDay=group(rows,r=>r.day)
- const median=q.stat==='median'&&k!=='frequency'
- title((labels[k]||k)+(name?' / '+name:'')+' / '+(median?'Median':'Average'))
- pick('Interval','unit',[['day','Daily'],['week','Weekly']],q.unit||'day')
- if(k!=='frequency')pick('Statistic','stat',[['mean','Average'],['median','Median']],q.stat||'mean')
- const data=ranges.flatMap(r=>buckets(r,weekly).map(bucket=>{
-   const included=[...byDay].flatMap(([d,v])=>d>=bucket.date&&d<=bucket.end?v:[])
-   const m=measure(included,k,name)
-   return {...bucket,included,ids:m.ids,value:median?m.median:m.value,n:m.n}
- }))
- const index=Math.max(0,data.findIndex(d=>d.date===(q.point||data.filter(d=>d.n).at(-1)?.date)))
- const point=data[index]!
- q.point=point.date
- if(!point.n)note(point.included.length?'Requests exist, but this measure is missing.':'No recorded requests')
- b.audit.buckets=data.map(({included,...d})=>d)
- add('plot',labels[k]!,{points:data.map(({included,ids,...d})=>d),selected:point.date})
- pick('Inspect','point',data.map(d=>[d.date,d.date+(weekly?' to '+d.end+(Date.parse(d.end)-Date.parse(d.date)<518400000?' (partial week)':''):'')+' / '+fmt(d.value)]),point.date)
- if(index)go('Previous date','trend',{point:data[index-1]!.date})
- if(index+1<data.length)go('Next date','trend',{point:data[index+1]!.date})
- text(point.date+' to '+point.end+' / '+fmt(point.value)+' / '+point.n+' of '+point.included.length+' measured')
- text(describe(point.included))
- go('Requests behind this value','bucket',{date:point.date,until:point.end})
- for(const key of ['output','reasoning']){const m=measure(point.included,key);note(labels[key]+' mean '+fmt(m.value)+' ('+m.n+' measured)')}
- go(weekly?'Inspect days this week':'Investigate this day',weekly?'week':'day',{date:point.date,until:point.end})
- go('Show full period','trend',{point:''})
- go('Inspect changes near this date','changes',{near:point.date})
- title('Distribution across both periods')
- metric(selected,k,labels[k],name)
- for(const [i,rs] of selected.entries()){
-   if(!i&&!dates.earlier)continue
-   const m=measure(rs,k,name)
-   text((i?'Recent':'Earlier')+' / '+m.n+' measured / average '+fmt(m.value))
-   if(k!=='frequency')note('Min '+fmt(m.min)+' / Median '+fmt(m.median)+' / p90 '+fmt(m.p90)+' / p95 '+fmt(m.p95)+' / Max '+fmt(m.max))
- }
- note('Median is the middle measured request. At p90, about 90% are at or below that value.')
- go('Compare projects','projects',{projectMetric:k});go('Main agent versus subagents','origins',{projectMetric:k});go('See observations','changes')
-}
 export function render(p:Population,inventory:Inventory){
  const {q,all,selected,dates}=p,b=builder(q),{blocks,title,text,note,go,input,pick,metric,records}=b
  const status=inventory.sources.some(s=>s.pending||s.requested)?'Indexing local history. Results may change.'
@@ -162,13 +121,7 @@ export function render(p:Population,inventory:Inventory){
    break
  }
  case 'levels':reasoning(b,p);break
- case 'trend':trend(b,p);break
- case 'bucket':{
-   const rows=selected.flat().filter(r=>r.day>=q.date!&&r.day<=q.until!)
-   const m=measure(rows,q.metric||'reasoning',ofTool(q.metric||'')?q.tool:'')
-   title(q.date+' through '+q.until+' / '+labels[m.metric])
-   records(rows,new Set(m.ids));break
- }
+ case 'trend':dayByDay(b,p);break
  case 'evidence':
    title('Where thinking levels came from')
    for(const [key,rs] of group(p.model,r=>r.level+' / '+r.evidence)){
@@ -204,9 +157,9 @@ export function render(p:Population,inventory:Inventory){
  case 'record':record(b,p);break
  default:investigate(b,p,inventory)
  }
- if(q.detail)blocks.splice(0,blocks.length,...b.details)
+ if(b.details.length)blocks.splice(0,blocks.length,...b.details)
  // These pages offer saving among their own choices.
- else if(routes[q.view!]&&!['levels','tokens','tools'].includes(q.view!)||['day','trend','outcomes','origins','timing'].includes(q.view!))
+ else if(routes[q.view!]&&!['levels','tokens','tools'].includes(q.view!)||['outcomes','origins','timing'].includes(q.view!))
    go('Summary and save','summary',{question:q.view!})
  }
  if(q.view!=='settings'){b.gap();note(status,{line:'status'});go('Details','settings',{},{tone:'secondary',line:'status'})}

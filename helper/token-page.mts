@@ -1,15 +1,14 @@
 import {labels} from '../core/explore.ts'
-import {fmt,grew,one,part,short,since,whole,type Builder,type Pair} from './blocks.mts'
-import {change,components,group,measure,paired,sum,value} from './measures.mts'
+import {fmt,grew,part,short,since,tokens,whole,type Builder,type Pair} from './blocks.mts'
+import {change,components,measure,paired,sum,value} from './measures.mts'
 import {days} from './calendar.mts'
 import type {Fact} from './facts.mts'
 import type {Population} from './population.mts'
-import {atLevel,chart,folder,follow,listing,reasoned,stamps} from './sections.mts'
+import {atLevel,chart,conversations,follow,reasoned,stamps} from './sections.mts'
 type Compared=readonly [ReturnType<typeof measure>,ReturnType<typeof measure>]
 // The parts of a request, largest first as a rule, under the name each has in the table and in a sentence.
 const parts=[['processed','All tokens'],['read','Cache reads'],['write','Cache creation'],['output','Output'],['input','Uncached input']] as const
 const bases=[['','Per request'],['total','In total']] as const
-const tokens=(v:number|null|undefined)=>v!=null&&v<10?one(v):whole(v)
 const context=(r:Fact)=>r.input!+r.write!+r.read!
 // How much of what Claude read came from the cache.
 function cached(rows:Fact[]){
@@ -77,7 +76,7 @@ export function tokenPage(b:Builder,p:Population){
    b.gap()
    const kept=new Set(use.flat()),day=(rows:Fact[])=>{const m=measure(rows.filter(r=>kept.has(r)),k);return {value:m.total,n:m.n}}
    chart(b,p,name+at,day,of[k]!.map(m=>m.total),'total')
-   conversations(b,p,use[1],k,name,at)
+   conversations(b,use[1],{label:'Recent conversations',at,most:'Most tokens',head:k==='processed'?'Tokens':name,of:r=>value(r,k),show:short,stamp:stamps(q.zone!)})
  }else if(use.flat().length){
    const shares:[string,(rows:Fact[])=>number|null][]=[['Context read from the cache',cached],['Requests that missed the cache',rows=>rows.length?100*rows.filter(missed).length/rows.length:null]]
    if(k==='write')shares.push(['Cache creation in those requests',rows=>{const all=sum(rows.map(r=>r.write!));return all?100*sum(rows.filter(missed).map(r=>r.write!))/all:null}])
@@ -93,15 +92,4 @@ export function tokenPage(b:Builder,p:Population){
  b.pick('Look further','view',[['projects','By project'],['trend','Day by day'],['levels','Reasoning and output'],['origins','Main agent and subagents'],['timing','Time and turns'],
    ['records','Every request'],['summary','Summary and save'],['help','What the counts mean']],'projects',{hold:true,line:'further'})
  b.go('Open','projects',{submit:'1',question:'tokens',projectMetric:k,metric:k,point:'',['stat_'+k]:q.chartStat==='median'&&!total?'median':'mean'},{tone:'secondary',line:'further'})
-}
-// Which conversations the recent tokens went to.
-function conversations(b:Builder,p:Population,rows:Fact[],k:string,name:string,at:string){
- const all=measure(rows,k).total,stamp=stamps(p.q.zone!)
- const items=[...group(rows.filter(r=>r.session),r=>r.session!)].map(([session,rs])=>({session,n:rs.length,last:rs.at(-1)!,total:sum(rs.map(r=>value(r,k)??0))}))
- if(!items.length)return
- const order=(rank:(x:typeof items[0])=>number)=>items.map((_,i)=>i).sort((x,y)=>rank(items[y]!)-rank(items[x]!)||x-y)
- b.title('Recent conversations'+at)
- listing(b,'Recent conversations',['Last request','Requests',k==='processed'?'Tokens':name,'Share'],items,[{value:'most',label:'Most tokens',rows:order(x=>x.total)},{value:'latest',label:'Latest',rows:order(x=>x.last.end??0)}],{
-   cells:x=>[stamp(x.last),fmt(x.n),short(x.total),all?part(100*x.total/all):'–'],after:x=>x.last.project?folder(x.last.project):'',
-   open:x=>({view:'conversation',session:x.session,id:'',date:'',page:'0',detail:''})},'conversations','conversations')
 }

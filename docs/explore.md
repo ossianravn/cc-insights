@@ -16,7 +16,7 @@ Request timing needs two linked boundaries. Turn measures use completion time an
 
 A project is a recorded path. The fixed mix weights each shared path by its share of recent measured requests and uses those weights on both sides. Filtering the displayed list leaves the calculation intact until you explicitly use those paths. Task difficulty within paths can still differ.
 
-Unusual daily average v1 compares a daily mean against up to 28 preceding calendar days under the same filters. It requires seven measured closed days. The absolute difference from their median must exceed both 25% of its magnitude and 3 times 1.4826 times the median absolute deviation. Current days and changing imports are provisional.
+Unusual daily average v1 compares a daily mean against up to 28 preceding calendar days under the same filters. It requires seven measured closed days. The absolute difference from their median must exceed both 25% of its magnitude and 3 times 1.4826 times the median absolute deviation. Current days and changing imports are provisional. Day by day marks these days for output, reasoning and processed tokens, always by the daily average. A day's own page lists the days it is compared with and the range that counts as usual.
 
 Version observations show first appearances within selected records. Assignment markers come from the local Claude cache. A matching model, organisation and entry point with a sufficiently recent cache timestamp can support an inference. Different slots, stale cache entries and missing markers cannot establish an active assignment.
 

@@ -1,9 +1,8 @@
 import {labels} from '../core/explore.ts'
 import {fmt,type Builder} from './blocks.mts'
-import {days,shift} from './calendar.mts'
-import type {Fact} from './facts.mts'
-import {distribution,group,measure,ofTool,sum,value} from './measures.mts'
-import {inside,type Population} from './population.mts'
+import {shift} from './calendar.mts'
+import {distribution,group,measure} from './measures.mts'
+import type {Population} from './population.mts'
 export function unusual(p:Population){
  const groups=group(p.rows,r=>r.day),flags=[]
  for(const k of ['output','reasoning','processed']){
@@ -103,31 +102,4 @@ export function eventDetail(b:Builder,p:Population){
  }
  b.go('Choose custom calendar windows','dates')
  b.records(p.all,new Set(e.ids),'Observation evidence')
-}
-export function day(b:Builder,p:Population){
- const {q,selected,dates}=p,date=q.date!,k=q.metric||'output'
- const period=date>=dates.recent.a?selected[1]:selected[0]
- const rows=period.filter(r=>r.day===date),rest=period.filter(r=>r.day!==date)
- b.title(date+' / '+rows.length+' requests')
- if(!rows.length)b.text('No recorded requests')
- for(const key of ['session','project','version'] as const){
-   const groups=group(rows,r=>r[key]||'')
-   b.note((groups.size-Number(groups.has('')))+' known '+key+' values / '+(groups.get('')?.length||0)+' unknown')
-   if(key==='version')b.text([...groups.keys()].filter(Boolean).join(', ')||'Version unavailable')
- }
- b.note('Rest excludes this day from its own comparison period.')
- for(const key of new Set([k,'output','reasoning','processed']))b.metric([rest,rows],key,labels[key],ofTool(key)?q.tool:'')
- const ranked=rows.flatMap(r=>{const v=value(r,k,q.tool);return v==null?[]:[{r,v}]}).sort((a,c)=>c.v-a.v||a.r.id-c.r.id)
- const total=sum(ranked.map(x=>x.v)),top=sum(ranked.slice(0,3).map(x=>x.v))
- b.title('Largest contributors / '+labels[k])
- b.text(ranked.length+' measured. Top '+Math.min(3,ranked.length)+' share '+(total?fmt(100*top/total)+'%':'undefined'))
- b.audit.concentration={total,top,ids:ranked.map(x=>x.r.id)}
- let running=0
- for(const x of ranked.slice(0,3)){running+=x.v;b.go(fmt(x.v)+' / cumulative '+(total?fmt(100*running/total)+'%':'undefined')+' / #'+x.r.id,'request',{id:String(x.r.id)})}
- b.go('Compare without this day','home',{exclude:[...p.excluded,date].join(',')})
- for(const f of unusual(p).filter(f=>f.date===date)){
-   b.note(labels[f.k]+' / '+f.start+' through '+shift(date,-1)+' / '+f.reference.length+' reference days / median '+fmt(f.median)+' / threshold '+fmt(f.threshold)+' / '+(f.flagged==null?'insufficient history':f.flagged?'flagged':'within threshold'))
-   b.go('Reference requests / '+labels[f.k],'reference',{referenceMetric:f.k})
- }
- b.title('All requests on this day');b.records(rows)
 }

@@ -132,6 +132,26 @@ test('components use a common population and paired output uses exact matching r
  assert.equal(measure(a,'output').mean,410/3)
  assert.deepEqual(a.filter(paired).map(r=>r.id),[1,3]);assert.equal(measure(a,'other').mean,75);assert.equal(measure(c,'other').mean,40)
 })
+test('every day opens from one table, an unusual one is marked, and its page shows what it was made of',()=>{
+ const rows=[...Array.from({length:9},(_,i)=>row(i+1,{end:now-(i+2)*day,output:100,version:'2.1.1'})),
+   row(20,{end:now-day,output:900,session:'long',version:'2.1.1'}),row(21,{end:now-day-1000,output:100,version:'2.1.1'}),row(22,{output:100})]
+ const draw=(q={})=>render(population(rows,{zone:'UTC',view:'trend',metric:'output',period:'7',...q},now),inventory).blocks
+ const said=(b:ReturnType<typeof draw>)=>b.map(x=>x.label).join('\n'),table=(b:ReturnType<typeof draw>,name:string)=>b.find(x=>x.kind==='table'&&x.label===name)!
+ const all=draw(),days=table(all,'Days')
+ assert.match(said(all),/Output tokens per request at High averaged 200 in the recent period, up 100% from 100\. The highest day was Dec 5, at 500 from only 2 requests\. Output was unusual on Dec 5\./)
+ assert.deepEqual(days.rows!.slice(0,3),[['Sun, Dec 6','100','100','1','100'],['Sat, Dec 5','500','500','2','1,000'],['Fri, Dec 4','100','100','1','100']])
+ assert.deepEqual(days.after!.slice(0,3),['today so far','unusual','']);assert.deepEqual(days.open![1],{view:'day',date:'2026-12-05',until:'',metric:'output',id:'',page:'0',detail:''})
+ const weeks=table(draw({unit:'week'}),'Weeks')
+ assert.deepEqual(weeks.rows![0],['Nov 30 – Dec 6','200','100','8','1,600']);assert.deepEqual(weeks.open![0]!.until,'2026-12-06')
+ const one=draw(days.open![1])
+ assert.match(said(one),/averaged 500 on this day, 400% more than the 100 of the other recent days\. That is unusual: of the 9 measured days before it, the middle one averaged 100\. The day had 2 requests in 2 conversations and 1 project, on Claude Code 2\.1\.1\./)
+ assert.deepEqual(table(one,'Averages').rows!.find(r=>r[0]==='Output'),['Output','100','500','+400.0%'])
+ assert.deepEqual(table(one,'Conversations').rows!.map(r=>r.slice(1)),[['1','900','90.0%'],['1','100','10.0%']]);assert.deepEqual(table(one,'Conversations').open!.map(o=>o.date),['2026-12-05','2026-12-05'])
+ const list=table(one,'Requests');assert.deepEqual(list.views![0]!.rows.map(i=>list.open![i]!.id),['20','21'])
+ const week=draw({...weeks.open![0],unit:'week'});assert.equal(table(week,'Days').rows!.length,7)
+ assert.match(said(draw({view:'reference',date:'2026-12-05',referenceMetric:'output'})),/After these days, 75 to 125 counts as usual, so Dec 5 stands out\./)
+ assert.match(said(draw({view:'day',date:'2026-11-24'})),/No requests were recorded at High on this day\./)
+})
 test('turn membership follows completion, includes prior steps and rejects partial exclusions',()=>{
  const rows=[0,1,2,3,4].map(i=>row(i,{turn:i<3?'a':'b',step:i%3,finish:now,day:i?'today':'prior',end:i?now:now-day}))
  const ids=new Set(rows.map(r=>r.id)),read=(d:string[])=>turns(rows,ids,now,now+1,new Set(d))
