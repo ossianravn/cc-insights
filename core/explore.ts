@@ -18,6 +18,10 @@ export type Block={
  views?:{value:string,label:string,rows:number[]}[]; pinned?:number; find?:string
  // A plot with `average` draws one bar per point: an earlier group and, from the date `split` on, a recent one.
  split?:string; average?:(number|null)[]
+ // Text quoted from a program, with its own line breaks.
+ mono?:boolean
+ // Failed calls whose reason the helper reads from the transcript as it sends the page. `alone` is a request's only call.
+ failures?:{path:string,calls:{id:string,name:string}[],alone:boolean}
 }
 export type Page={selection:Picked,blocks:Block[],revision:string,at:number,stale?:boolean,notice?:string}
 export const routes:Record<string,string>={

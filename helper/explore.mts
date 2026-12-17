@@ -10,6 +10,7 @@ import {facts,turnSupport,type Fact} from './facts.mts'
 import {population} from './population.mts'
 import {render,type Inventory} from './explore-page.mts'
 import {calendar} from './calendar.mts'
+import {explainFailures} from './failure-reasons.mts'
 type Data={revision:string,at:number,all:Fact[],support:Fact[],inventory:Inventory}
 const hash=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex')
 const live=(db:DatabaseSync)=>String(db.prepare("SELECT id||'-'||n rev FROM explore_revision").get()!.rev)
@@ -152,6 +153,7 @@ function calculate(db:DatabaseSync,input:Picked):Page{
 // `look` carries a choice whose options each set their own values, such as a project for one and an agent for another.
 export function explore(db:DatabaseSync,{look,...input}:Picked):Page{
  const page=cachedPage(db,look?{...input,...JSON.parse(look)}:input)
+ page.blocks=page.blocks.flatMap(b=>b.failures?explainFailures(b.failures):b)
  return !page.selection.snapshot&&page.revision!==live(db)?{...page,stale:true}:page
 }
 // Only cache read-only pages within the same data revision and calendar day.
@@ -162,7 +164,7 @@ function cachedPage(db:DatabaseSync,input:Picked):Page{
  const stamp=transaction(db,()=>{
    const current=live(db),saved=reuse?peek(db):null
    const older=saved&&saved.revision!==current&&usable(saved.revision,current,expected)?saved:null
-   return {version:'0.7.8',rev:older?.revision??current,
+   return {version:'0.7.9',rev:older?.revision??current,
      status:sources(db).map(s=>[!!s.pending,!!s.requested,s.issues]),
      today:calendar(zone).day(older?.at??Date.now()),selection}
  },'read')

@@ -63,11 +63,8 @@ export function request(b:Builder,p:Population){
    b.table('Tool calls',['Tool','Result','Took'],r.tools.map(t=>[toolName(t.name).tool,results.find(([,,is])=>is(t))?.[1]??cap(t.outcome),took(t.ms)]),
      {key:'asked',after:r.tools.map(t=>toolName(t.name).server),open:r.tools.map(t=>({view:'tool',tool:t.name,page:'0'})),
        views:[{value:'all',label:'All',rows:r.tools.map((_,n)=>n)}]})
-   if(r.path&&r.tools.some(error)){
-     const kept=existsSync(r.path)
-     b.note(kept?'Only the transcript says why a call failed.':'Why a call failed was only in the transcript, and that file is gone.',{line:'why'})
-     if(kept)b.go('Find the transcript','record',{},{tone:'secondary',line:'why'})
-   }
+   const failed=r.tools.filter(error)
+   if(r.path&&failed.length)b.note('Only the transcript says why a call failed.',{failures:{path:r.path,calls:failed.map(t=>({id:t.id,name:t.name})),alone:r.tools.length===1}})
  }
  const show=(k:string,v:number|null)=>v==null?'–':k==='duration'?took(v*1000):fmt(v,0)
  const rows=['read','write','input','output','reasoning','other','processed','duration'].filter(k=>value(r,k)!=null)

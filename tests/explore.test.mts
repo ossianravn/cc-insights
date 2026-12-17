@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdirSync,mkdtempSync,writeFileSync,appendFileSync,rmSync,unlinkSync} from 'node:fs'
+import {mkdirSync,mkdtempSync,writeFileSync,appendFileSync,readFileSync,readdirSync,rmSync,unlinkSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {calendar,periods,buckets} from '../helper/calendar.mts'
@@ -163,6 +163,29 @@ test('a request says what it cost and how its calls ended, and each further choi
  const shown=explore(db,{zone:'UTC',period:'all',view:'request',id:String(facts(db)[0]!.id)}),further=shown.blocks.find(b=>b.key==='look')!
  const opened=explore(db,{...shown.selection,look:further.options!.find(o=>o.label==='The whole conversation')!.value})
  assert.deepEqual([opened.selection.view,opened.selection.session,opened.selection.look],['conversation','s',undefined])
+})
+test('a failed call is explained from its transcript, and that text is never stored',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'reason-')),file=join(dir,'fixture.jsonl'),path=join(dir,'ledger.sqlite'),db=openLedger(path)
+ t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true})})
+ const stamp={sessionId:'s',timestamp:new Date(now).toISOString()},told='Exit code 1\n\u001b[31mquoted-from-transcript\u001b[0m\n'+'frame\n'.repeat(40)+'the last line says why'
+ writeFileSync(file,[{...stamp,type:'assistant',message:{id:'m1',model:'m',stop_reason:'tool_use',content:['a','b','c'].map(id=>({type:'tool_use',id,name:id==='c'?'Read':'Bash'})),usage:{output_tokens:10}}},
+   {...stamp,type:'progress',note:{tool_use_id:'a'}},
+   {...stamp,type:'user',message:{content:[...['a','b'].map(id=>({type:'tool_result',tool_use_id:id,is_error:true,content:told})),
+     {type:'tool_result',tool_use_id:'c',content:'fine'}]}}].map(x=>JSON.stringify(x)+'\n').join(''))
+ importHistory(db,[file])
+ const open=()=>explore(db,{zone:'UTC',period:'all',view:'request',id:String(facts(db)[0]!.id)}).blocks
+ const labels=open().map(b=>b.label),quoted=open().filter(b=>b.mono).map(b=>b.label)
+ assert.ok(labels.includes('Why 2 calls failed')&&labels.includes('Bash, 2 calls'))
+ assert.equal(quoted.length,1);assert.match(quoted[0]!,/^Exit code 1\nquoted-from-transcript\n…\n(frame\n)+the last line says why$/)
+ assert.equal(db.prepare('SELECT count(*) n FROM explore_pages').get()!.n,1)
+ const saved=explore(db,{zone:'UTC',period:'all',view:'request',id:String(facts(db)[0]!.id),operation:'save'})
+ assert.ok(saved.blocks.some(b=>b.mono))
+ const kept=gunzipSync(db.prepare('SELECT payload FROM investigations').get()!.payload as Uint8Array).toString()
+ assert.ok(kept.includes('"failures"')&&!kept.includes('quoted-from-transcript'))
+ db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+ for(const name of readdirSync(dir).filter(f=>f!=='fixture.jsonl'))assert.ok(!readFileSync(join(dir,name)).includes('quoted-from-transcript'),name)
+ unlinkSync(file)
+ assert.ok(open().some(b=>/that file is gone/.test(b.label)))
 })
 test('actual importer preserves partial evidence, outcomes, old identities, saved membership and offline replay',t=>{
  const dir=mkdtempSync(join(tmpdir(),'explore-')),file=join(dir,'fixture.jsonl'),db=openLedger(join(dir,'ledger.sqlite'))

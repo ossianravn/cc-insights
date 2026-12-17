@@ -175,6 +175,12 @@ export function explorePane($:EngineInterface,kit:Kit,s:PaneState,width:number,d
          {cells.map(c=><Text key={c}>{c}</Text>)}
        </Box></Box>
    }
+   if(b.mono)return <Box key={id} flexDirection="row">
+     <Box flexDirection="column" width={term?undefined:Math.min(width-2,72)} flexShrink={1} paddingX={term?0:1} paddingY={term?0:'xs'}
+       backgroundColor={term?undefined:'rgba(128,128,128,0.12)'}>
+       {b.label.split('\n').map((line,n)=><Text key={id+'-'+n} mono dimColor={term} size="footnote">{line.replace(/^ +/,s=>'\xa0'.repeat(s.length))||'\xa0'}</Text>)}
+     </Box>
+   </Box>
    const prose=<Text key={id} weight={b.kind==='heading'?'semibold':undefined} size={b.kind==='heading'?'heading':b.kind==='note'?'footnote':undefined}
      dimColor={b.kind==='note'}>{b.label}</Text>
    // A paragraph keeps a readable line length in a wide pane: 64 columns hold about 75 characters in Desktop's font.
