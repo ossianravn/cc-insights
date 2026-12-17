@@ -164,7 +164,7 @@ function cachedPage(db:DatabaseSync,input:Picked):Page{
  const stamp=transaction(db,()=>{
    const current=live(db),saved=reuse?peek(db):null
    const older=saved&&saved.revision!==current&&usable(saved.revision,current,expected)?saved:null
-   return {version:'0.8.0',rev:older?.revision??current,
+   return {version:'0.8.1',rev:older?.revision??current,
      status:sources(db).map(s=>[!!s.pending,!!s.requested,s.issues]),
      today:calendar(zone).day(older?.at??Date.now()),selection}
  },'read')

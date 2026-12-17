@@ -1,28 +1,11 @@
-import {labels,type Picked} from '../core/explore.ts'
-import {cap,fmt,type Builder} from './blocks.mts'
-import {buckets} from './calendar.mts'
-import {change,error,group,measure,named,resolved} from './measures.mts'
+import {labels} from '../core/explore.ts'
+import {cap,fmt,moved,one,part,points,since,tenth,whole,type Builder} from './blocks.mts'
+import {change,error,measure,named,resolved} from './measures.mts'
 import type {Population} from './population.mts'
 import type {Tool} from './facts.mts'
-const tenth=(v:number)=>v.toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1})
-const one=(v:number|null|undefined)=>v==null?'–':!v?'0':v<.05?'<0.1':tenth(v)
-const plus=(v:number)=>Math.abs(v)<.05?'0':(v>0?'+':'')+tenth(v)
-const part=(v:number|null|undefined)=>v==null?'–':one(v)+'%'
+import {chart,folder,listing,opened,stamps,versions} from './sections.mts'
 export const took=(ms:number|null|undefined)=>ms==null?'–':ms<1000?Math.round(ms)+' ms':ms<60000?tenth(ms/1000)+' s'
  :Math.floor(ms/60000)+'m '+Math.floor(ms%60000/1000)+'s'
-function moved(a:number|null|undefined,c:number|null|undefined){
- if(a==null||c==null||!a&&!c)return '–'
- // Beyond ten times, a percentage is harder to read than the factor.
- return !a?'New':c/a>=10?fmt(c/a,0)+'×':plus(100*(c-a)/a)+'%'
-}
-const whole=(v:number|null|undefined)=>v==null?'–':fmt(v,0)
-// ", up 39% from 164.0" for a sentence that has just named the recent value.
-function since(a:number|null,c:number|null,show=one){
- if(a==null||c==null)return ''
- if(!a)return c?', after none in the earlier period':''
- const percent=100*(c-a)/a
- return Math.abs(percent)<.5?', about the same as before':', '+(c>a?'up':'down')+(c/a<10?' '+fmt(Math.abs(percent),0)+'%':'')+' from '+show(a)
-}
 // " (up 39%)" where a sentence names several values.
 function turned(a:number|null,c:number|null){
  if(!a||c==null)return ''
@@ -152,7 +135,6 @@ export function tools(b:Builder,p:Population){
 }
 export const results:[string,string,(t:Tool)=>boolean][]=[['failed','Failed',error],['succeeded','Succeeded',t=>t.outcome==='succeeded'],
  ['denied','Denied',t=>t.outcome==='denied'],['unresolved','No result',t=>t.outcome==='unresolved'],['conflict','Unclear',t=>t.outcome==='conflict']]
-const listed=200
 // One tool, or every tool when none is chosen: the comparison, each day, and the calls themselves.
 export function tool(b:Builder,p:Population){
  const {q,selected,dates}=p,compare=!!dates.earlier,name=q.tool||'',{tool:short,server}=toolName(name)
@@ -173,7 +155,6 @@ export function tool(b:Builder,p:Population){
  const recent=failure[1]
  b.text((name?'Claude called '+short+' '+one(rate[1].value)+' times':'Claude requested '+one(rate[1].value)+' tool calls')+' per 100 model requests'+
    (compare?since(rate[0].value,rate[1].value):'')+'.'+(size?sizes(size.written,size.returned):'')+(often(recent.total??0,recent.n)?' Of '+fmt(recent.n)+' recent calls, '+fmt(recent.total)+' failed.':''))
- const points=(a:number|null,c:number|null)=>a==null||c==null?'–':plus(c-a)+' pp'
  const using=selected.map(rows=>{const known=rows.filter(r=>r.complete);return known.length?100*known.filter(r=>named(r,name).length).length/known.length:null})
  const ms=time.map(m=>m.median==null?null:m.median*1000)
  const made=[0,1].map(i=>calls.filter(c=>c.i===i).length)
@@ -190,42 +171,21 @@ export function tool(b:Builder,p:Population){
  b.note(basis(p)+(known.length?' Of '+fmt(calls.length)+' calls, we know '+known.slice(0,-1).join(', ')+(known.length>1?' and ':'')+known.at(-1)+'.':''))
  b.gap()
  if(size)choose(b,'tool',k)
- const ranges=dates.earlier?[dates.earlier,dates.recent]:[dates.recent],byDay=group(selected.flat(),r=>r.day)
- // More than about two months of days would leave bars too thin to read.
- const weekly=ranges.some(r=>buckets(r,false).length>31)
  const drawn=size&&k!=='frequency'?size[k]:rate
- b.add('plot',labels[k]+', by '+(weekly?'week':'day'),{split:dates.recent.a,average:(compare?drawn:[drawn[1]]).map(m=>m.value),
-   points:ranges.flatMap(r=>buckets(r,weekly).map(x=>{
-     const m=measure([...byDay].flatMap(([d,v])=>d>=x.date&&d<=x.end?v:[]),k,name)
-     return {...x,value:m.value,n:m.n}
-   }))})
+ chart(b,p,labels[k]!,rows=>{const {value,n}=measure(rows,k,name);return {value,n}},drawn.map(m=>m.value))
  if(k!=='frequency')b.note(meaning[k]+shared)
- if(size)versions(b,p,name)
+ if(size)versions(b,selected.flat(),['Calls','Tokens returned','Tokens written'],rows=>{
+   const [returned,written]=[measure(rows,'returned',name),measure(rows,'written',name)]
+   return returned.n<5?null:[fmt(rows.reduce((n,r)=>n+named(r,name).length,0)),whole(returned.value),whole(written.value)]
+ },'Averages per call')
  b.title('Latest calls')
- const when=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:q.zone})
+ const stamp=stamps(q.zone!)
  const kinds=results.map(([value,label,is])=>({value,label,rows:calls.flatMap((c,i)=>is(c.t)?[i]:[])})).filter(k=>k.rows.length)
  const everything={value:'all',label:'All results',rows:calls.map((_,i)=>i)}
  const largest=calls.flatMap((c,i)=>c.t.returned==null?[]:[i]).sort((x,y)=>calls[y]!.t.returned!-calls[x]!.t.returned!)
  const views=[everything,...(largest.length?[{value:'largest',label:'Largest results',rows:largest}]:[]),...(kinds.length>1?kinds:[])]
- const sent=[...new Set(views.flatMap(v=>v.rows.slice(0,listed)))].sort((x,y)=>x-y),at=new Map(sent.map((i,n)=>[i,n]))
- const rows=sent.map(i=>calls[i]!),open:Picked[]=rows.map(c=>({view:'request',id:String(c.r.id),page:'0',detail:''}))
- const stamp=(c:typeof calls[0])=>c.r.end==null?'Undated':when.format(c.r.end)
- b.table('Latest calls',[name?'When':'Tool','Result','Took',...(size?['Returned']:[])],rows.map(c=>[name?stamp(c):toolName(c.t.name).tool,
-   results.find(([,,is])=>is(c.t))?.[1]??cap(c.t.outcome),took(c.t.ms),...(size?[whole(c.t.returned)]:[])]),{key:'calls',open,
-   after:rows.map(c=>[name?'':stamp(c),c.r.project?.split(/[\\/]/).filter(Boolean).at(-1)].filter(Boolean).join(' · ')),
-   views:views.map(v=>({value:v.value,label:v.label+' ('+fmt(v.rows.length)+')',rows:v.rows.slice(0,listed).map(i=>at.get(i)!)}))})
- if(views.some(v=>v.rows.length>listed))b.note('Each list holds '+listed+' calls at most.')
+ listing(b,'Latest calls',[name?'When':'Tool','Result','Took',...(size?['Returned']:[])],calls,views.map(v=>({...v,label:v.label+' ('+fmt(v.rows.length)+')'})),{
+   cells:c=>[name?stamp(c.r):toolName(c.t.name).tool,results.find(([,,is])=>is(c.t))?.[1]??cap(c.t.outcome),took(c.t.ms),...(size?[whole(c.t.returned)]:[])],
+   after:c=>[name?'':stamp(c.r),c.r.project&&folder(c.r.project)].filter(Boolean).join(' · '),open:c=>opened(c.r)},'calls','calls')
  further(b,k)
-}
-// The same measures for each version of Claude Code. Work differs between versions too, so this shows when, not why.
-function versions(b:Builder,p:Population,name:string){
- const order=new Intl.Collator('en',{numeric:true})
- const rows=[...group(p.selected.flat().filter(r=>r.version&&named(r,name).length),r=>r.version!)].map(([version,rs])=>{
-   const [returned,written]=[measure(rs,'returned',name),measure(rs,'written',name)]
-   return {version,n:returned.n,cells:[version,fmt(rs.reduce((n,r)=>n+named(r,name).length,0)),whole(returned.value),whole(written.value)]}
- }).filter(v=>v.n>=5).sort((x,y)=>order.compare(y.version,x.version))
- if(rows.length<2)return
- b.title('By Claude Code version')
- b.table('By Claude Code version',['Version','Calls','Tokens returned','Tokens written'],rows.slice(0,8).map(v=>v.cells))
- b.note('Averages per call'+(rows.length>8?' for the latest 8 of '+rows.length+' versions':'')+'. The work differs between versions as well, so a step here is not proof of what caused it.')
 }

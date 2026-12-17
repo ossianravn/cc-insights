@@ -23,7 +23,7 @@ Make `node` available to the Claude Code process. If the launcher uses a differe
 
 To go deeper, choose a view under **Investigate** and press **Open**:
 
-- **Reasoning and output** compares recorded levels. Choose a level, a daily or weekly interval and an average or median. Inspect a date to see the largest requests and compare without that day.
+- **Reasoning and output** compares the tokens per request at every recorded level, for reasoning or for all output. Choose a level to see it below: its average or median by day, how much its requests differ, each Claude Code version and the largest or latest requests. Choose a request to see what it did. **Day by day**, under **Look further**, opens one date or week.
 - **Token consumption** separates uncached input, cache creation, cache reads and output. The component comparison uses requests with all four counts.
 - **Tool calls** lists every tool with its calls per 100 model requests and the share that failed. Switch to **Tokens returned** or **Tokens written** to see how much a call's result adds to the context and how much Claude writes to make the call, with each tool's share of the total. Search the list, or show the largest changes first. Choose a tool to see the same measures by day and by Claude Code version, and its latest or largest calls. Choose a call to see the request behind it: the tokens it read and wrote next to a typical request, how each of its calls ended, and the requests before and after it. For a failed call, it also shows the error Claude received.
 - **Changes and updates** shows observations and unusual days. A nearby version or setting change alone cannot establish a cause.

@@ -81,6 +81,21 @@ test('recorded levels preserve conflicts, numeric settings, inferred groups and 
  const p=population([row(1)],{level:'max'},now)
  assert.equal(p.selected[1].length,0);assert.equal(p.both[1].length,1)
 })
+test('every level is compared in one table, and the page says what its averages rest on',()=>{
+ const before={end:now-8*day},rows=[row(1,{...before,reasoning:100}),row(2,{...before,reasoning:300}),row(3,{...before,level:'medium',reasoning:10}),
+   ...Array.from({length:40},(_,i)=>row(10+i,{end:now-2*day,reasoning:50})),row(50,{end:now-day,reasoning:2090}),row(51,{end:now-2*day})]
+ const draw=(list:Fact[],q={})=>render(population(list,{zone:'UTC',view:'levels',period:'7',...q},now),inventory).blocks
+ const blocks=draw(rows),table=blocks.find(b=>b.kind==='table')!,said=(b=blocks)=>b.map(x=>x.label).join('\n')
+ assert.match(said(),/Claude reported 100 reasoning tokens per request at High on average, down 50% from 200\. The median request had 50, down 75% from 200\./)
+ assert.deepEqual(table.rows,[['All levels','137','100','-27.0%','50','42'],['Medium','10','–','–','–','0'],['High','200','100','-50.1%','50','42']])
+ assert.deepEqual(table.after,['','','shown below']);assert.deepEqual(table.open!.map(o=>o.level),['*','medium','high'])
+ assert.match(said(),/1 recent request has no reasoning count and is left out/);assert.match(said(),/The tallest bar, Dec 5, is the average of only 1 request\./)
+ const plot=draw(rows,{chartStat:'median'}).find(b=>b.kind==='plot')!
+ assert.deepEqual([plot.statistic,plot.average],['median',[200,50]])
+ assert.match(said(draw(rows,{level:'medium'})),/Nothing was measured at Medium in the recent period\. Before that, Claude reported 10 reasoning tokens per request on average\./)
+ // With one level there is nothing to choose.
+ assert.ok(!draw(rows.filter(r=>r.level==='high')).find(b=>b.kind==='table')!.open)
+})
 test('weekly values pool individual requests, zero is measured, percentiles interpolate',()=>{
  const rows=[row(1,{end:now-day,reasoning:0}),row(2,{end:now-day,reasoning:100}),row(3,{reasoning:200}),row(4)]
  const p=population(rows,{zone:'UTC',view:'trend',unit:'week',stat:'median'},now)

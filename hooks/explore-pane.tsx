@@ -31,11 +31,11 @@ const day=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',timeZone:
 function bars(kit:Kit,b:Block,terminal:boolean,width:number){
  const {Box,Text,Svg}=kit,pts=b.points!,max=Math.max(...pts.map(p=>p.value??0))||1
  // Rates are read to a tenth, token counts as whole numbers.
- const digits=max>=1000||/^Tokens/.test(b.label)?0:1
+ const digits=max>=1000||/tokens/i.test(b.label)?0:1
  const fmt=(n:number|null|undefined)=>n==null?'no data':n.toLocaleString('en-US',{minimumFractionDigits:digits,maximumFractionDigits:digits})
  const on=(d:string)=>day.format(Date.parse(d+'T00:00Z'))
  const groups=b.average!.length>1?[pts.filter(p=>p.date<b.split!),pts.filter(p=>p.date>=b.split!)]:[pts]
- const titles=groups.map((_,i)=>(groups.length>1&&!i?'Earlier':'Recent')+' average '+fmt(b.average![i]))
+ const titles=groups.map((_,i)=>(groups.length>1&&!i?'Earlier':'Recent')+' '+(b.statistic??'average')+' '+fmt(b.average![i]))
  const heading=<Text dimColor size="footnote">{b.label}</Text>
  if(terminal||!Svg)return <Box flexDirection="column">{heading}
    {pts.slice(-14).map(p=><Text key={p.date}>{on(p.date).padEnd(7)+(p.value==null?'no data':'#'.repeat(Math.round(p.value/max*20))+' '+fmt(p.value))}</Text>)}

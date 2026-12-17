@@ -1,10 +1,11 @@
 import {explain,labels,routes,type Picked} from '../core/explore.ts'
 import {builder,cap,diff,fmt,type Builder} from './blocks.mts'
-import {friendly,paths,type Population} from './population.mts'
+import {byLevel,friendly,paths,type Population} from './population.mts'
 import {buckets} from './calendar.mts'
 import {change,group,measure,ofTool} from './measures.mts'
 import type {Fact} from './facts.mts'
 import {investigate} from './investigate.mts'
+import {reasoning} from './reasoning-page.mts'
 import {record,request} from './request-page.mts'
 export type Inventory={sources:Record<string,unknown>[],issues:Record<string,unknown>[],saved:Record<string,unknown>[],unfinished:number,platform:string,write:number}
 const monthDay=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',timeZone:'UTC'})
@@ -18,9 +19,7 @@ export function context(b:Builder,p:Population){
  const {q,dates,selected,both}=p,{text,note,go,pick,field,gap}=b
  const projects=paths(q)
  pick('Model','model',[...new Set([...p.models,...(q.model?[q.model]:[])])].map(m=>[m,friendly(m)]),q.model||'',{line:'pick'})
- const ordered=[...new Set([...p.model.map(r=>r.level),...(q.level?[q.level]:[])])].filter(x=>x!=='*')
- const rank=(s:string)=>['low','medium','high','xhigh','max'].indexOf(s.toLowerCase())
- ordered.sort((a,b)=>(rank(a)<0?99:rank(a))-(rank(b)<0?99:rank(b))||a.localeCompare(b))
+ const ordered=[...new Set([...p.model.map(r=>r.level),...(q.level?[q.level]:[])])].filter(x=>x!=='*').sort(byLevel)
  pick('Thinking','level',[['*','All levels'],...ordered.map(l=>[l,cap(l)])],q.level||'*',{line:'pick'})
  go('Filters','filters',{},{tone:'secondary',line:'pick'})
  const scope=[projects.length===1?projects[0]||'Unknown path':projects.length?projects.length+' project paths':'All projects',
@@ -162,22 +161,7 @@ export function render(p:Population,inventory:Inventory){
    for(const k of ks)go(tableLabel(k),'coverage',{detail:labels[k]!,recordPage:'0'},{tone:'secondary',line:'open'})
    break
  }
- case 'levels':{
-   const k=q.response||'reasoning'
-   title('Across recorded thinking levels')
-   pick('Average per request','response',[['reasoning','Reported reasoning tokens'],['output','Output tokens']],k)
-   note('Some levels are confirmed. Others come from recorded settings.')
-   go('View evidence','evidence')
-   const order=['low','medium','high','xhigh','max']
-   const rank=(s:string)=>order.includes(s.toLowerCase())?order.indexOf(s.toLowerCase()):99
-   for(const [level,rs] of [...p.levels].sort(([x],[y])=>rank(x)-rank(y)||x.localeCompare(y))){
-     const pair=p.pair(rs)
-     metric(pair,k,cap(level))
-     if(!pair[1].length)note('No recent requests')
-     go('Inspect '+cap(level),'trend',{level,auto:'',metric:k,point:q['point_'+k]||''})
-   }
-   break
- }
+ case 'levels':reasoning(b,p);break
  case 'trend':trend(b,p);break
  case 'bucket':{
    const rows=selected.flat().filter(r=>r.day>=q.date!&&r.day<=q.until!)
@@ -221,8 +205,8 @@ export function render(p:Population,inventory:Inventory){
  default:investigate(b,p,inventory)
  }
  if(q.detail)blocks.splice(0,blocks.length,...b.details)
- // The tools page offers saving among its own choices.
- else if(routes[q.view!]&&q.view!=='tools'||['day','trend','outcomes','origins','timing'].includes(q.view!))
+ // These two pages offer saving among their own choices.
+ else if(routes[q.view!]&&!['levels','tools'].includes(q.view!)||['day','trend','outcomes','origins','timing'].includes(q.view!))
    go('Summary and save','summary',{question:q.view!})
  }
  if(q.view!=='settings'){b.gap();note(status,{line:'status'});go('Details','settings',{},{tone:'secondary',line:'status'})}

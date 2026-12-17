@@ -73,8 +73,9 @@ export async function update($:EngineInterface,s:PaneState,patch:Picked={},mode=
    if(mode==='back'){e.stack.pop();draft=e.drafts.pop()??{}}
    else if(mode==='navigate'){
      e.stack.push({...old});e.drafts.push(e.draft)
-     // Another model or period shows the same table, so its search and order stay. Their keys hold a dot.
-     if(page.selection.view===old.view&&page.selection.tool===old.tool)draft=Object.fromEntries(Object.entries(e.draft).filter(([k])=>k.includes('.')))
+     // Another model or period shows the same table, so its search and order stay. Their keys hold a dot. The row that
+     // was opened belongs to the page left behind.
+     if(page.selection.view===old.view&&page.selection.tool===old.tool)draft=Object.fromEntries(Object.entries(e.draft).filter(([k])=>k.includes('.')&&!k.endsWith('.from')))
    }
    if(mode!=='refresh'&&mode!=='latest'){e.draft=draft;s.pickers={};e.notice=page.notice}
    e.page=page

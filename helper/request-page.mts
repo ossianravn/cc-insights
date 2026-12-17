@@ -5,9 +5,9 @@ import {span} from './explore-page.mts'
 import type {Fact} from './facts.mts'
 import {distribution,error,sum,value} from './measures.mts'
 import {friendly,inside,type Population} from './population.mts'
+import {folder} from './sections.mts'
 import {results,took,toolName} from './tool-pages.mts'
 const find=(p:Population)=>p.turnRows.find(r=>String(r.id)===p.q.id)
-const folder=(path:string)=>path.split(/[\\/]/).filter(Boolean).at(-1)??path
 const list=(parts:string[])=>parts.length<2?parts.join(''):parts.slice(0,-1).join(', ')+' and '+parts.at(-1)
 const ended:Record<string,string>={refusal:'It ended in a refusal.',max_tokens:'It was cut off at its output limit.'}
 // How the request ended: the tools it asked for and what became of them.

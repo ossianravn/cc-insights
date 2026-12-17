@@ -9,6 +9,25 @@ export function diff(a:number|null,b:number|null,rate=false){
  const c=change(a,b)
  return c.delta==null?'-':rate?sign(c.delta)+' pp':c.percent==null?sign(c.delta)+' (from zero)':sign(c.percent,1)+'%'
 }
+// Figures in the tables and sentences of the redesigned pages. A dash marks a value that was not recorded.
+export const tenth=(v:number)=>v.toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1})
+export const one=(v:number|null|undefined)=>v==null?'–':!v?'0':v<.05?'<0.1':tenth(v)
+export const whole=(v:number|null|undefined)=>v==null?'–':fmt(v,0)
+export const part=(v:number|null|undefined)=>v==null?'–':one(v)+'%'
+const plus=(v:number)=>Math.abs(v)<.05?'0':(v>0?'+':'')+tenth(v)
+export const points=(a:number|null|undefined,c:number|null|undefined)=>a==null||c==null?'–':plus(c-a)+' pp'
+export function moved(a:number|null|undefined,c:number|null|undefined){
+ if(a==null||c==null||!a&&!c)return '–'
+ // Beyond ten times, a percentage is harder to read than the factor.
+ return !a?'New':c/a>=10?fmt(c/a,0)+'×':plus(100*(c-a)/a)+'%'
+}
+// ", up 39% from 164.0" for a sentence that has just named the recent value.
+export function since(a:number|null,c:number|null,show=one){
+ if(a==null||c==null)return ''
+ if(!a)return c?', after none in the earlier period':''
+ const percent=100*(c-a)/a
+ return Math.abs(percent)<.5?', about the same as before':', '+(c>a?'up':'down')+(c/a<10?' '+fmt(Math.abs(percent),0)+'%':'')+' from '+show(a)
+}
 export type Pair=readonly [Fact[],Fact[]]
 export function builder(q:Picked){
  const blocks:Block[]=[],details:Block[]=[],audit:Record<string,unknown>={}

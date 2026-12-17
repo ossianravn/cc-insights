@@ -17,7 +17,8 @@ export type Block={
  // order, the first `pinned` rows stay on top, and `find` labels the search field. Such a table needs a `key`.
  views?:{value:string,label:string,rows:number[]}[]; pinned?:number; find?:string
  // A plot with `average` draws one bar per point: an earlier group and, from the date `split` on, a recent one.
- split?:string; average?:(number|null)[]
+ // `statistic` names what `average` holds when it is another figure, such as a median.
+ split?:string; average?:(number|null)[]; statistic?:string
  // Text quoted from a program, with its own line breaks.
  mono?:boolean
  // Failed calls whose reason the helper reads from the transcript as it sends the page. `alone` is a request's only call.
