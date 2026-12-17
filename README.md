@@ -19,7 +19,9 @@ Make `node` available to the Claude Code process. If the launcher uses a differe
 
 ## Use the pane
 
-**Explore** compares the last 30 calendar days with the preceding 30. The first selection uses your busiest recent model and its most common known thinking level. Check the dates and time zone above the comparison. Use **Filters** to focus on a project, source or agent. **View supporting requests** lists both sets of requests. **Measurement coverage** shows how many requests recorded each measure and opens the requests behind each average.
+**Explore** compares the last 30 calendar days with the preceding 30. The first selection uses your busiest recent model and its most common known thinking level. Use **Filters** to focus on a project, source or agent. **View supporting requests** lists both sets of requests. **Measurement coverage** shows how many requests recorded each measure and opens the requests behind each average.
+
+**Period** and **Compared with** set the dates on every page of Explore, and the line below them shows the days that gives. **Choose dates…** opens a calendar: choose the first and the last day, and press **Apply**. The calendar shows the period before in grey, with the number of matching requests in each. Days follow your computer’s time zone unless you choose another in **Settings**.
 
 To go deeper, choose a view under **Investigate** and press **Open**:
 

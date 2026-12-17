@@ -22,8 +22,9 @@ export function calendar(zone:string){
 export type Range=ReturnType<ReturnType<typeof calendar>['range']>
 export function periods(q:Picked,now:number,first:number,last:number){
  const c=calendar(q.zone!),today=c.day(now)
+ // Otherwise `period` is a number of days up to today.
  const recent=q.period==='custom'?c.range(q.start!,q.end!):q.period==='all'?c.range(c.day(first),c.day(last)):
-   c.range(shift(today,q.period==='7'?-6:-29),today)
+   q.period==='yesterday'?c.range(shift(today,-1),shift(today,-1)):c.range(shift(today,1-(Number(q.period)||30)),today)
  const earlier=q.compare==='off'?null:q.compare==='custom'?c.range(q.from!,q.through!):
    c.range(shift(recent.a,-days(recent.a,recent.b)),shift(recent.a,-1))
  if(earlier&&earlier.end>recent.start)throw Error('Earlier must finish before Recent starts. Your previous dates are still in use.')

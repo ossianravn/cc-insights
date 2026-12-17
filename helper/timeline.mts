@@ -100,6 +100,5 @@ export function eventDetail(b:Builder,p:Population){
    for(const k of ['output','reasoning','processed','calls'])b.metric([rows.filter(r=>r.end!<e.at),rows.filter(r=>r.end!>=e.at)],k)
    b.go(p.q.equal?'Use full interval':'Use equal time on both sides','event',{equal:p.q.equal?'':'1'})
  }
- b.go('Choose custom calendar windows','dates')
  b.records(p.all,new Set(e.ids),'Observation evidence')
 }

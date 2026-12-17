@@ -12,9 +12,26 @@ export const byLevel=(a:string,b:string)=>{
  const rank=(s:string)=>namedLevel(s)?levelNames.indexOf(s.toLowerCase()):levelNames.length
  return rank(a)-rank(b)||a.localeCompare(b)
 }
+export function localZone(){
+ try{return Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'}catch{return 'UTC'}
+}
+// Any choice of dates leaves a selection that can be shown. An earlier period that no longer lies before the recent one gives way
+// to the days just before it. Before the first day of history there is nothing to compare: `alone` marks that, so that the
+// comparison comes back with other dates. A day outside the new dates gives way to Day by day.
+export function settle(all:Fact[],input:Picked,now:number){
+ const {alone,...q}:Picked={zone:localZone(),period:'30',compare:'equal',...input},ordered=(a?:string,b?:string)=>!!a&&!!b&&a<=b
+ if(alone)q.compare='equal'
+ if(q.period==='custom'&&!ordered(q.start,q.end))q.period='30'
+ const ends=all.flatMap(r=>r.end??[]),first=ends[0]??now
+ const {recent}=periods({...q,compare:'off'},now,first,ends.at(-1)??now)
+ if(q.compare==='custom'&&!(ordered(q.from,q.through)&&q.through!<recent.a))q.compare='equal'
+ if(q.compare==='equal'&&calendar(q.zone!).day(first)>=recent.a){q.compare='off';q.alone='1'}
+ const {earlier}=periods(q,now,first,ends.at(-1)??now)
+ if(q.date&&['day','week','bucket','reference'].includes(q.view||'')&&![recent,earlier].some(r=>r&&q.date!>=r.a&&q.date!<=r.b))q.view='trend'
+ return q
+}
 export function population(all:Fact[],input:Picked,now:number,support:Fact[]=[]){
- let local='UTC'
- try{local=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'}catch{/* UTC remains available */}
+ const local=localZone()
  const q:Picked={zone:local,period:'30',compare:'equal',view:'home',...input}
  const cal=calendar(q.zone!),dated=all.filter(r=>r.end!=null)
  for(const r of [...dated,...support])r.day=r.end==null?'':cal.day(r.end)
@@ -43,7 +60,7 @@ export function population(all:Fact[],input:Picked,now:number,support:Fact[]=[])
  }
  const focus=(r:Fact)=>!q.level||q.level==='*'||r.level===q.level
  const rows=pool.filter(focus),selected=pair(rows)
- return {q,now,all,dates,cal,models,counts,catalog,model,pool,both,levels,rows,selected,pair,excluded,
+ return {q,now,all,dates,cal,local,first:cal.day(dated[0]?.end??now),models,counts,catalog,model,pool,both,levels,rows,selected,pair,excluded,
    turnRows:[...all,...support],support,
    turnIds:new Set([...scope,...support.filter(matches)].filter(r=>allowed(r)&&focus(r)).map(r=>r.id))}
 }

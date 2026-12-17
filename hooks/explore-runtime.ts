@@ -2,10 +2,11 @@ import type {EngineInterface} from 'claude-code'
 import type {Page,Picked} from '../core/explore'
 import type {PaneState} from './pane-state'
 import {scheduleHistory} from './history-runtime'
+import type {Picking} from './calendar-pane'
 const key='insights.explore.v1'
 // `busy` covers the request the user waits for; `reading` covers a background read, which outlives a page change.
 // `draft` holds what the user has typed or chosen on this page but not sent. `drafts` keeps it for each page Back returns to.
-export type Explorer={page?:Page,stack:Picked[],draft:Picked,drafts:Picked[],session:string,busy?:boolean,reading?:boolean,error?:string,notice?:string,initial:Picked}
+export type Explorer={page?:Page,stack:Picked[],draft:Picked,drafts:Picked[],calendar?:Picking,session:string,busy?:boolean,reading?:boolean,error?:string,notice?:string,initial:Picked}
 export const fresh=():Explorer=>({stack:[],draft:{},drafts:[],session:'',initial:{}})
 export async function restore($:EngineInterface,s:PaneState){
  const e=s.explore!
@@ -44,8 +45,8 @@ export async function update($:EngineInterface,s:PaneState,patch:Picked={},mode=
  if(patch.level!==undefined&&mode!=='back')q.auto=''
  if(patch.path!==undefined&&mode!=='back'){q.paths=patch.path==='*'?'':patch.path;delete q.path}
  if(patch.model!==undefined&&patch.level===undefined&&mode!=='back'&&patch.model!==old.model){q.level='';q.auto=''}
- if(mode==='navigate'&&['filters','dates'].includes(patch.view||'')&&!['filters','dates'].includes(old.view||''))q.returnView=old.view||'home'
- if(mode==='navigate'&&patch.view==='home'&&['filters','dates'].includes(old.view||'')&&q.returnView&&!patch.tab){
+ if(mode==='navigate'&&patch.view==='filters'&&old.view!=='filters')q.returnView=old.view||'home'
+ if(mode==='navigate'&&patch.view==='home'&&old.view==='filters'&&q.returnView&&!patch.tab){
    q.view=q.returnView;delete q.returnView
  }
  delete q.tab
@@ -77,7 +78,7 @@ export async function update($:EngineInterface,s:PaneState,patch:Picked={},mode=
      // was opened belongs to the page left behind.
      if(page.selection.view===old.view&&page.selection.tool===old.tool)draft=Object.fromEntries(Object.entries(e.draft).filter(([k])=>k.includes('.')&&!k.endsWith('.from')))
    }
-   if(mode!=='refresh'&&mode!=='latest'){e.draft=draft;s.pickers={};e.notice=page.notice}
+   if(mode!=='refresh'&&mode!=='latest'){e.draft=draft;e.calendar=undefined;s.pickers={};e.notice=page.notice}
    e.page=page
    if(!page.selection.snapshot){
      const {detail,id,session,active,page:offset,view,point,date,until,...prefs}=page.selection
@@ -109,7 +110,7 @@ async function place($:EngineInterface,s:PaneState,old:Picked,mode:string){
 export async function openExplore($:EngineInterface,s:PaneState,args:string){
  const views:Picked={now:'session',session:'session',changes:'changes',requests:'records',settings:'settings',history:'home',trends:'home',compare:'home'}
  const e=s.explore!
- e.stack=[];e.draft={};e.drafts=[]
+ e.stack=[];e.draft={};e.drafts=[];e.calendar=undefined
  await update($,s,{view:views[args]||'home',detail:'',page:'0',snapshot:''},'open')
  const opened=await $.ui.open({id:pane,title:'Insights',focus:true,closeOnEscape:true,
    ...(s.terminal?{placement:'full'}:{rows:30,columns:70})})

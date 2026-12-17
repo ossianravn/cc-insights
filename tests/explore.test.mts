@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os'
 import {calendar,periods,buckets} from '../helper/calendar.mts'
 import {classify,facts,outcome,type Fact} from '../helper/facts.mts'
 import {distribution,measure,turns,components,paired,change} from '../helper/measures.mts'
-import {population} from '../helper/population.mts'
+import {population,settle} from '../helper/population.mts'
 import {mix} from '../helper/project-analysis.mts'
 import {unusual,events} from '../helper/timeline.mts'
 import {appendBatch,openLedger} from '../helper/ledger.mts'
@@ -15,6 +15,8 @@ import {importHistory} from '../helper/history-import.mts'
 import {explore,replay} from '../helper/explore.mts'
 import {gunzipSync} from 'node:zlib'
 import {render} from '../helper/explore-page.mts'
+import {brief,type Picked} from '../core/explore.ts'
+import {loadHook} from './hook-harness.mts'
 const now=Date.parse('2026-12-06T12:00Z'),day=86400000
 test('coverage-only discovery survives restart without replacing native identities or certifying missing files',t=>{
  const root=mkdtempSync(join(tmpdir(),'coverage-upgrade-')),dir=join(root,'projects'),path=join(root,'ledger.sqlite')
@@ -73,6 +75,53 @@ test('landing states the comparison in one computed sentence and one table',()=>
  assert.deepEqual(table.rows![0],['Output tokens','200','150','-25%'])
  assert.match(blocks.find(b=>b.kind==='text')!.label,
    /^Compared with the previous 30 days, Claude reported 50% fewer reasoning tokens and generated 25% fewer output tokens per model request\./)
+})
+test('any choice of dates leaves two periods that can be compared, or none',()=>{
+ const rows=[row(1,{end:now-40*day}),row(2,{end:now-day})],pick=(q:Picked)=>settle(rows,{zone:'UTC',view:'home',...q},now)
+ const header=(q:Picked)=>render(population(rows,pick(q),now),inventory).blocks,select=(q:Picked,key:string)=>header(q).find(b=>b.key===key)
+ const all=pick({period:'all'})
+ assert.deepEqual([all.compare,all.alone],['off','1'])
+ assert.equal(select({period:'all'},'compare'),undefined)
+ const back=pick({...all,period:'7'})
+ assert.deepEqual([back.compare,back.alone],['equal',undefined])
+ assert.equal(pick({...pick({compare:'off'}),period:'7'}).compare,'off')
+ const own={compare:'custom',from:'2026-11-01',through:'2026-11-07'}
+ assert.equal(pick({...own,period:'7'}).compare,'custom')
+ assert.equal(pick({...own,period:'30',through:'2026-11-07'}).compare,'equal')
+ assert.equal(pick({view:'day',date:'2026-12-01',period:'7'}).view,'day')
+ assert.equal(pick({view:'day',date:'2026-11-01',period:'7'}).view,'trend')
+ assert.match(header({period:'1'}).find(b=>b.key==='dates')!.label,/^Recent: Dec 6 \(so far\) · Earlier: Dec 5/)
+ assert.equal(select({period:'1'},'compare')!.options![0]!.label,'Yesterday')
+ // History is 41 days long, so 90 days would show nothing that All history does not.
+ assert.ok(!select({period:'7'},'period')!.options!.some(o=>o.value==='90'))
+ assert.deepEqual([brief('2026-12-03','2026-12-16','2026-12-17'),brief('2025-12-20','2026-01-05','2026-12-17'),brief('2025-12-03','2025-12-03','2026-12-17')],
+   ['Dec 3 – 16','Dec 20, 2025 – Jan 5, 2026','Dec 3, 2025'])
+})
+test('dates are picked in a calendar in the pane, and the helper is asked once, on Apply',async()=>{
+ const {explorePane}=loadHook<{explorePane:(...args:unknown[])=>unknown}>('hooks/explore-pane.tsx'),{fresh}=loadHook<{fresh:()=>Record<string,unknown>}>('hooks/explore-runtime.ts')
+ type Node={type:string,key?:string,props:{label?:string,value?:string,children?:unknown,onPress:()=>unknown,onSelect:(v:string)=>unknown}}
+ const rows=[row(1,{end:now-40*day}),row(2,{end:now-2*day})],asked:Picked[]=[]
+ const reply=(q:Picked)=>{const p=population(rows,settle(rows,{zone:'UTC',view:'home',...q},now),now);return {selection:p.q,blocks:render(p,inventory).blocks,revision:'x-1',at:now}}
+ const $={plugin:{root:'.'},store:{set:async()=>{}},ui:{invalidate(){},scroll:async()=>({})},clock:{sleep:async()=>{}},
+   process:{run:async(_:unknown,{stdin}:{stdin:string})=>{asked.push(JSON.parse(stdin));return {exitCode:0,stderr:'',stdout:JSON.stringify(reply(asked.at(-1)!))}}}}
+ const explore={...fresh(),page:reply({period:'7'})},s={explore,revision:0,shown:true,pickers:{},history:{query:{}}}
+ const nodes=()=>{
+   const out:Node[]=[],walk=(n:unknown):void=>{if(Array.isArray(n)){n.forEach(walk);return}if(n&&typeof n==='object'){out.push(n as Node);walk((n as Node).props?.children)}}
+   walk(explorePane($,Object.fromEntries(['Box','Text','Input','Button','Select','Svg'].map(k=>[k,k])),s,70,''));return out
+ }
+ const button=(key:string)=>nodes().find(n=>n.type==='Button'&&n.key===key),select=(key:string)=>nodes().find(n=>n.type==='Select'&&n.key===key)!
+ await select('period').props.onSelect('choose')
+ assert.ok(!button('day-2026-12-07')&&button('day-2026-12-06'))
+ button('day-2026-12-04')!.props.onPress();button('day-2026-12-02')!.props.onPress()
+ assert.equal(asked.length,0)
+ button('calendar-apply')!.props.onPress()
+ await new Promise(r=>setTimeout(r,10))
+ assert.deepEqual(asked.map(q=>[q.period,q.start,q.end]),[['custom','2026-12-02','2026-12-04']])
+ assert.equal(button('calendar-apply'),undefined)
+ assert.equal(select('period').props.value,'custom')
+ // An earlier period must end before the recent one starts.
+ await select('compare').props.onSelect('choose')
+ assert.ok(!button('day-2026-12-02')&&button('day-2026-12-01'))
 })
 test('recorded levels preserve conflicts, numeric settings, inferred groups and explicit empty focus',()=>{
  assert.equal(classify({state:'conflict',effort:2,observed:3}).level,'Conflicting')

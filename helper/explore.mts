@@ -7,7 +7,7 @@ import type {Picked,Page} from '../core/explore.ts'
 import {transaction,databasePath} from './ledger.mts'
 import {sources} from './discovery.mts'
 import {facts,turnSupport,type Fact} from './facts.mts'
-import {population} from './population.mts'
+import {population,settle} from './population.mts'
 import {render,type Inventory} from './explore-page.mts'
 import {calendar} from './calendar.mts'
 import {explainFailures} from './failure-reasons.mts'
@@ -127,6 +127,8 @@ function calculate(db:DatabaseSync,input:Picked):Page{
  if(operation==='update'){q={...q,parent:id,snapshot:''};id='';saved=undefined}
  // Updating a saved investigation asks for current history, so it never reuses older facts.
  const data=saved?.data??read(db,reuse&&operation!=='update'?expected:'')
+ // A saved investigation opens exactly as it was saved.
+ if(!open)q=settle(data.all,q,data.at)
  if(operation==='save'||operation==='update'){
    if(operation==='save'&&expected&&expected!==data.revision)throw Error('History changed. Refresh and review before saving.')
    const title=q.title?.trim()||'Investigation'
@@ -164,7 +166,7 @@ function cachedPage(db:DatabaseSync,input:Picked):Page{
  const stamp=transaction(db,()=>{
    const current=live(db),saved=reuse?peek(db):null
    const older=saved&&saved.revision!==current&&usable(saved.revision,current,expected)?saved:null
-   return {version:'0.8.4',rev:older?.revision??current,
+   return {version:'0.8.5',rev:older?.revision??current,
      status:sources(db).map(s=>[!!s.pending,!!s.requested,s.issues]),
      today:calendar(zone).day(older?.at??Date.now()),selection}
  },'read')

@@ -8,6 +8,8 @@ export type Block={
  // Layout. A `gap` or a heading starts a new section. Consecutive blocks with the
  // same `line` share one wrapping row. A button without `tone` keeps the plain look.
  line?:string; tone?:'primary'|'secondary'
+ // A select of dates. Its period can also be picked in a calendar, which the first of these selects carries.
+ choose?:Side; calendar?:Calendar
  // A select that waits for a button whose `set` carries `submit`, instead of opening the choice at once.
  hold?:boolean
  // A table's header cells, then one array per row with its label first. `after` is dim text behind each label,
@@ -24,6 +26,20 @@ export type Block={
  // Failed calls whose reason the helper reads from the transcript as it sends the page. `alone` is a request's only call.
  failures?:{path:string,calls:{id:string,name:string}[],alone:boolean}
 }
+export type Side='recent'|'earlier'
+export type Span=[string,string]
+// The days that can be picked, the periods shown now, how the earlier one is chosen, and the matching requests on each day.
+export type Calendar={first:string,today:string,recent:Span,earlier:Span|null,compare:string,counts:Record<string,number>}
+const shortDay=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',timeZone:'UTC'})
+// "Dec 3", "Dec 3 – 16" or "Nov 18 – Dec 17" for calendar days given as YYYY-MM-DD. The year shows when it is not this year.
+export function brief(a:string,b:string,today:string){
+ const year=a.slice(0,4)!==today.slice(0,4)||b.slice(0,4)!==today.slice(0,4)
+ const name=(d:string)=>shortDay.format(Date.parse(d+'T00:00Z')),full=(d:string)=>name(d)+(year?', '+d.slice(0,4):'')
+ return a===b?full(a):a.slice(0,4)!==b.slice(0,4)?full(a)+' – '+full(b)
+   :name(a)+' – '+(a.slice(0,7)===b.slice(0,7)?String(Number(b.slice(8))):name(b))+(year?', '+b.slice(0,4):'')
+}
+// The name of the earlier period that is as long as the recent one and ends where that starts.
+export const previous=(days:number,today:boolean)=>days>1?'Previous '+days+' days':today?'Yesterday':'The day before'
 export type Page={selection:Picked,blocks:Block[],revision:string,at:number,stale?:boolean,notice?:string}
 export const routes:Record<string,string>={
  levels:'Reasoning and output',tokens:'Token consumption',tools:'Tool calls',

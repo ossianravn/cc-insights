@@ -1,5 +1,6 @@
 import type {EngineInterface} from 'claude-code'
 import type {Block,Picked} from '../core/explore'
+import {beside,calendarPanel,pick} from './calendar-pane'
 import {action,pagedSelect,select,type Kit} from './pane-ui'
 import {update} from './explore-runtime'
 import type {PaneState} from './pane-state'
@@ -130,8 +131,23 @@ export function explorePane($:EngineInterface,kit:Kit,s:PaneState,width:number,d
      </Box>:null}
    </Box>
  }
+ // The last option opens a calendar under the row instead of another page.
+ function dates(b:Block){
+   const side=b.choose!,open=e.calendar?.side===side,calendar=e.page!.blocks.find(x=>x.calendar)!.calendar!
+   const choose=async(picked:string)=>{
+     const v=picked.slice(b.key!.length+1)
+     e.calendar=v==='choose'?pick(calendar,side):undefined
+     if(v==='choose'||v===b.value)$.ui.invalidate('ui.render')
+     else await dispatch(picked)
+   }
+   // While a recent period is being picked, the one before it moves along.
+   const options=b.options!.map(o=>side==='earlier'&&o.value==='equal'&&e.calendar?.side==='recent'?{...o,label:beside(e.calendar,calendar)}:o)
+   return select(kit,choose,b.key!,b.label,[...options,{value:'choose',label:'Choose dates…'}],open?'choose':b.value)
+ }
  function draw(b:Block,i:number){
    const id='b-'+i,k=b.key!
+   // The calendar says what it would show, so the dates on display now would only compete with it.
+   if(k==='dates'&&e.calendar)return null
    if(b.kind==='button')return button(id,b.label,b.tone)
    if(b.kind==='table')return b.open?browse(b,id):table(b,id)
    if(b.kind==='field')return <Box key={id} flexDirection="row">
@@ -139,6 +155,7 @@ export function explorePane($:EngineInterface,kit:Kit,s:PaneState,width:number,d
      <Box flexShrink={1}><Text>{b.value}</Text></Box>
    </Box>
    if(b.kind==='select'){
+     if(b.choose)return dates(b)
      const hold=async(picked:string)=>{e.draft[k]=picked.slice(k.length+1);$.ui.invalidate('ui.render')}
      return pagedSelect(s,kit,b.hold?hold:dispatch,k,b.label,b.options!,b.hold?e.draft[k]??b.value:b.value)
    }
@@ -172,8 +189,11 @@ export function explorePane($:EngineInterface,kit:Kit,s:PaneState,width:number,d
    const sections:JSX.Element[][]=[[]]
    let row:{id:string,items:JSX.Element[]}|null=null
    const flush=()=>{
+     const calendar=row?.id==='dates'&&e.calendar&&blocks.find(b=>b.calendar)?.calendar
      if(row)sections.at(-1)!.push(<Box key={'line-'+sections.length+'-'+row.id} flexDirection="row" flexWrap="wrap" paddingX={term?0:1}
        gap={term?1:'sm'} alignItems="center">{row.items}</Box>)
+     if(calendar)sections.at(-1)!.push(calendarPanel(kit,calendar,e.calendar!,width,term,
+       next=>{e.calendar=next;$.ui.invalidate('ui.render')},patch=>{void go({...patch,page:'0'})}))
      row=null
    }
    blocks.forEach((b,i)=>{
