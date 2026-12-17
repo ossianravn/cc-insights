@@ -10,12 +10,18 @@ export type Block={
  line?:string; tone?:'primary'|'secondary'
  // A select that waits for a button whose `set` carries `submit`, instead of opening the choice at once.
  hold?:boolean
- // A table's header cells, then one array per row with its label first.
- head?:string[]; rows?:string[][]
+ // A table's header cells, then one array per row with its label first. `after` is dim text behind each label,
+ // and `open` makes each row a button that opens its selection.
+ head?:string[]; rows?:string[][]; after?:string[]; open?:Picked[]
+ // Long tables are searched, ordered and lengthened in the pane, without a request. `views` lists row indexes in
+ // order, the first `pinned` rows stay on top, and `find` labels the search field. Such a table needs a `key`.
+ views?:{value:string,label:string,rows:number[]}[]; pinned?:number; find?:string
+ // A plot with `average` draws one bar per point: an earlier group and, from the date `split` on, a recent one.
+ split?:string; average?:(number|null)[]
 }
 export type Page={selection:Picked,blocks:Block[],revision:string,at:number,stale?:boolean,notice?:string}
 export const routes:Record<string,string>={
- levels:'Reasoning and output',tokens:'Token consumption',tools:'Tools and working behaviour',
+ levels:'Reasoning and output',tokens:'Token consumption',tools:'Tool calls',
  changes:'Changes and updates',projects:'Differences across projects'
 }
 export const labels:Record<string,string>={

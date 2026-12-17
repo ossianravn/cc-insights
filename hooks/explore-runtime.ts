@@ -4,8 +4,9 @@ import type {PaneState} from './pane-state'
 import {scheduleHistory} from './history-runtime'
 const key='insights.explore.v1'
 // `busy` covers the request the user waits for; `reading` covers a background read, which outlives a page change.
-export type Explorer={page?:Page,stack:Picked[],draft:Picked,session:string,busy?:boolean,reading?:boolean,error?:string,notice?:string,initial:Picked}
-export const fresh=():Explorer=>({stack:[],draft:{},session:'',initial:{}})
+// `draft` holds what the user has typed or chosen on this page but not sent. `drafts` keeps it for each page Back returns to.
+export type Explorer={page?:Page,stack:Picked[],draft:Picked,drafts:Picked[],session:string,busy?:boolean,reading?:boolean,error?:string,notice?:string,initial:Picked}
+export const fresh=():Explorer=>({stack:[],draft:{},drafts:[],session:'',initial:{}})
 export async function restore($:EngineInterface,s:PaneState){
  const e=s.explore!
  const saved=await $.store.get(key).catch(()=>null) as Picked|null
@@ -31,14 +32,14 @@ export async function update($:EngineInterface,s:PaneState,patch:Picked={},mode=
    q['unit_'+old.metric]=old.unit||'day'
    q['stat_'+old.metric]=old.stat||'mean'
  }
- if(patch.view==='trend'&&patch.metric&&mode==='navigate'){
-   q.unit=q['unit_'+patch.metric]||'day'
-   q.stat=q['stat_'+patch.metric]||'mean'
- }
  if(mode==='back')for(const k of Object.keys(q))if(!(k in patch)&&!['active','expected','reuse'].includes(k))delete q[k]
  if(q.submit){
    for(const b of e.page?.blocks??[])if((b.kind==='input'||b.hold)&&b.key)q[b.key]=e.draft[b.key]??b.value??''
    delete q.submit
+ }
+ if(q.view==='trend'&&patch.metric&&mode==='navigate'){
+   q.unit=q['unit_'+patch.metric]||'day'
+   q.stat=q['stat_'+patch.metric]||'mean'
  }
  if(patch.level!==undefined&&mode!=='back')q.auto=''
  if(patch.path!==undefined&&mode!=='back'){q.paths=patch.path==='*'?'':patch.path;delete q.path}
@@ -68,9 +69,14 @@ export async function update($:EngineInterface,s:PaneState,patch:Picked={},mode=
    if(backup){e.notice='Backup saved to '+JSON.parse(result.stdout).path;return}
    const page=JSON.parse(result.stdout) as Page
    if(!Array.isArray(page.blocks))throw Error('Incomplete response from Insights.')
-   if(mode==='back')e.stack.pop()
-   else if(mode==='navigate')e.stack.push({...old})
-   if(mode!=='refresh'&&mode!=='latest'){e.draft={};s.pickers={};e.notice=page.notice}
+   let draft:Picked={}
+   if(mode==='back'){e.stack.pop();draft=e.drafts.pop()??{}}
+   else if(mode==='navigate'){
+     e.stack.push({...old});e.drafts.push(e.draft)
+     // Another model or period shows the same table, so its search and order stay. Their keys hold a dot.
+     if(page.selection.view===old.view&&page.selection.tool===old.tool)draft=Object.fromEntries(Object.entries(e.draft).filter(([k])=>k.includes('.')))
+   }
+   if(mode!=='refresh'&&mode!=='latest'){e.draft=draft;s.pickers={};e.notice=page.notice}
    e.page=page
    if(!page.selection.snapshot){
      const {detail,id,session,active,page:offset,view,point,date,until,...prefs}=page.selection
@@ -78,14 +84,33 @@ export async function update($:EngineInterface,s:PaneState,patch:Picked={},mode=
    }
  }catch(error){if(rev===s.revision)e.error=String(error).slice(0,400)}
  finally{if(rev===s.revision){e.busy=false;$.ui.invalidate('ui.render')}}
- if(rev===s.revision&&(mode==='navigate'||mode==='back')&&s.shown&&!e.error&&e.page?.stale&&Date.now()-e.page.at>tooOld)void update($,s)
+ if(rev!==s.revision||e.error||!s.shown||mode!=='navigate'&&mode!=='back')return
+ void place($,s,old,mode)
+ if(e.page?.stale&&Date.now()-e.page.at>tooOld)void update($,s)
+}
+const pane='insights-usage'
+// The pane keeps its scroll position when its content changes. A new page starts at the top, and Back returns to
+// the row that was opened. The same page with another model or period stays where it is.
+const samePage=(a:Picked,b:Picked)=>['view','tool','id','detail','session','date'].every(k=>(a[k]||'')===(b[k]||''))
+async function place($:EngineInterface,s:PaneState,old:Picked,mode:string){
+ const e=s.explore!,now=e.page!.selection
+ if(samePage(old,now))return
+ const from=mode==='back'?Object.keys(e.draft).find(k=>k.endsWith('.from')):undefined,row=from&&e.draft[from]
+ if(from)delete e.draft[from]
+ if(!row){await $.ui.scroll({in:pane,to:'start'}).catch(()=>undefined);return}
+ // The row can be shown only once the page that holds it has been drawn.
+ for(let tries=0;tries<8&&samePage(e.page!.selection,now);tries++){
+   const moved=await $.ui.scroll({in:pane,to:{key:row},block:'center'}).catch(()=>({deny:'failed'}))
+   if(!moved.deny)return
+   await $.clock.sleep(50)
+ }
 }
 export async function openExplore($:EngineInterface,s:PaneState,args:string){
  const views:Picked={now:'session',session:'session',changes:'changes',requests:'records',settings:'settings',history:'home',trends:'home',compare:'home'}
  const e=s.explore!
- e.stack=[];e.draft={}
+ e.stack=[];e.draft={};e.drafts=[]
  await update($,s,{view:views[args]||'home',detail:'',page:'0',snapshot:''},'open')
- const opened=await $.ui.open({id:'insights-usage',title:'Insights',focus:true,closeOnEscape:true,
+ const opened=await $.ui.open({id:pane,title:'Insights',focus:true,closeOnEscape:true,
    ...(s.terminal?{placement:'full'}:{rows:30,columns:70})})
  s.shown=opened.isPlaced
  return {text:s.shown?'':e.error||e.page?.blocks.map(b=>[[b.label,...b.cells??[],b.value??''].join(' '),...(b.rows??[]).map(r=>r.join(' '))].join('\n')).join('\n')||'Insights unavailable'}

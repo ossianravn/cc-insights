@@ -1,6 +1,6 @@
 import type {EngineInterface} from 'claude-code'
 import type {Block,Picked} from '../core/explore'
-import {action,pagedSelect,type Kit} from './pane-ui'
+import {action,pagedSelect,select,type Kit} from './pane-ui'
 import {update} from './explore-runtime'
 import type {PaneState} from './pane-state'
 function plot(kit:Kit,b:Block,terminal:boolean){
@@ -25,6 +25,39 @@ function plot(kit:Kit,b:Block,terminal:boolean){
  })
  for(const j of new Set([0,Math.floor(pts.length/2),pts.length-1]))svg+='<text fill="#969696" text-anchor="middle" x="'+x(j)+'" y="192">'+pts[j]!.date.slice(5)+'</text>'
  return <Svg source={svg+'</svg>'} alt={b.label+' by interval. Inspect each value below.'}/>
+}
+const day=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',timeZone:'UTC'})
+// One bar per day or week, the earlier period to the left of the recent one, each under its own average.
+function bars(kit:Kit,b:Block,terminal:boolean,width:number){
+ const {Box,Text,Svg}=kit,pts=b.points!,max=Math.max(...pts.map(p=>p.value??0))||1
+ const fmt=(n:number|null|undefined)=>n==null?'no data':n.toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1})
+ const on=(d:string)=>day.format(Date.parse(d+'T00:00Z'))
+ const groups=b.average!.length>1?[pts.filter(p=>p.date<b.split!),pts.filter(p=>p.date>=b.split!)]:[pts]
+ const titles=groups.map((_,i)=>(groups.length>1&&!i?'Earlier':'Recent')+' average '+fmt(b.average![i]))
+ const heading=<Text dimColor size="footnote">{b.label}</Text>
+ if(terminal||!Svg)return <Box flexDirection="column">{heading}
+   {pts.slice(-14).map(p=><Text key={p.date}>{on(p.date).padEnd(7)+(p.value==null?'no data':'#'.repeat(Math.round(p.value/max*20))+' '+fmt(p.value))}</Text>)}
+ </Box>
+ // Drawn at a fixed size for the room there is. Without one, Desktop stretches the drawing, and its labels with it.
+ const full=Math.round(Math.max(250,Math.min(476,(width-2)*7.4))),space=groups.length>1?20:0,floor=122,height=90,peak=pts.findIndex(p=>p.value===max)
+ // A group keeps room for its caption even when its period is much shorter than the other.
+ const least=Math.min(150,(full-space)/2),first=groups.length>1?Math.min(full-space-least,Math.max(least,(full-space)*groups[0]!.length/pts.length)):full
+ let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+full+' 142" width="'+full+'" height="142" font-family="system-ui,sans-serif" font-size="12" fill="#858585">'
+ groups.forEach((group,i)=>{
+   const left=i?first+space:0,size=i?full-space-first:first,slot=size/Math.max(1,group.length),w=Math.min(24,slot-2)
+   svg+='<text x="'+left+'" y="10">'+titles[i]+'</text><path stroke="#858585" stroke-opacity=".5" d="M'+left+' '+(floor+.5)+' h'+size+'"/>'
+   group.forEach((p,j)=>{
+     if(p.value==null)return
+     const x=left+slot*j+(slot-w)/2,h=Math.max(1.5,p.value/max*height),r=Math.min(4,w/2,h)
+     svg+='<path fill="#249e91" d="M'+x+' '+floor+' v'+-(h-r)+' q0 '+-r+' '+r+' '+-r+' h'+(w-2*r)+' q'+r+' 0 '+r+' '+r+' v'+(h-r)+' z"/>'
+     if(pts[peak]===p)svg+='<text text-anchor="middle" x="'+Math.min(full-14,Math.max(14,x+w/2))+'" y="'+(floor-h-4)+'">'+fmt(p.value)+'</text>'
+   })
+   if(group.length)svg+='<text x="'+left+'" y="138">'+on(group[0]!.date)+'</text>'
+   if(group.length>1)svg+='<text x="'+(left+size)+'" y="138" text-anchor="end">'+on(group.at(-1)!.end)+'</text>'
+ })
+ return <Box flexDirection="column" gap="xs">{heading}
+   <Box flexDirection="row"><Svg width={full} height={142} source={svg+'</svg>'} alt={b.label+'. '+titles.join('. ')+'.'}/></Box>
+ </Box>
 }
 // A leading ASCII hyphen becomes a minus sign so signed figures line up with unsigned ones.
 const minus=(v:string)=>v.replace(/^-(?=\d)/,'−')
@@ -68,10 +101,58 @@ export function explorePane($:EngineInterface,kit:Kit,s:PaneState,width:number,d
      <Box flexDirection="column" gap={term?0:'xs'}>{line(head,true)}{rows.map(r=>line(r,false))}</Box>
    </Box>
  }
+ // A long table whose rows open something. Searching, ordering and showing more happen here, so they are immediate.
+ function browse(b:Block,id:string){
+   const head=b.head!,rows=b.rows!,k=b.key!,views=b.views!,d=e.draft
+   // Rows reach one column past the text around them, so the highlight under the pointer frames the words.
+   const inset=term?0:1,room=Math.min(width,72),wide=width>=56
+   const set=(name:string,v:string)=>{if(name!=='more')delete d[k+'.more'];d[k+'.'+name]=v;$.ui.invalidate('ui.render')}
+   const view=views.find(v=>v.value===d[k+'.view'])??views[0]!,typed=(d[k+'.find']??'').trim()
+   const found=view.rows.filter(i=>(rows[i]![0]+' '+(b.after?.[i]??'')).toLowerCase().includes(typed.toLowerCase()))
+   const shown=found.slice(0,10+20*Number(d[k+'.more']||0)),top=typed?[]:rows.slice(0,b.pinned||0).map((_,i)=>i)
+   const widths=head.slice(1).map((h,i)=>Math.max(h.length,...rows.map(r=>r[i+1]!.length))+2)
+   const figures=(r:string[],heads:boolean)=>r.slice(1).map((c,i)=><Box key={'c'+i} width={widths[i]} flexShrink={0} justifyContent="flex-end">
+     <Text tabular dimColor={heads} size={heads?'footnote':undefined}>{heads?c:minus(c)}</Text></Box>)
+   const line=(i:number)=>{
+     const r=rows[i]!,after=b.after?.[i],change=head[3]==='Change'
+     const name=<Box key="name" flexDirection="row" flexWrap="wrap" columnGap={1} flexGrow={1} flexShrink={1} alignItems="center">
+       <Text>{r[0]}</Text>{after?<Text dimColor size="footnote">{after}</Text>:null}</Box>
+     // Stacked figures need their column's name; words such as "Failed" or "12 ms" explain themselves.
+     const rest=r.slice(change?4:1).map((c,j)=>/[a-z]/i.test(c)?c:head[j+(change?4:1)]+' '+c)
+     const key=k+'-row-'+i
+     return <Button key={key} plain label={[r[0],after,...r.slice(1)].filter(Boolean).join(' ')} onPress={()=>{d[k+'.from']=key;return go(b.open![i]!)}}>
+       <Box key={id+'-card-'+i} width={room} paddingX={inset} paddingY={term?0:'xs'} flexDirection="row" alignItems="center"
+         hover={term?undefined:{backgroundColor:'rgba(128,128,128,0.16)'}}>
+         {wide?name:<Box key="stack" flexDirection="column" flexGrow={1} flexShrink={1}>{name}
+           <Text tabular dimColor size="footnote">{[...(change?[r[1]+' → '+r[2],minus(r[3]!)]:[]),...rest].join(' · ')}</Text></Box>}
+         {wide?figures(r,false):null}
+         <Box key="go" width={2} flexShrink={0} justifyContent="flex-end"><Text dimColor>›</Text></Box>
+       </Box>
+     </Button>
+   }
+   const left=found.length-shown.length
+   return <Box key={id} flexDirection="column" gap={term?0:'sm'}>
+     {b.find||views.length>1?<Box flexDirection="row" flexWrap="wrap" paddingX={inset} gap={term?1:'sm'} alignItems="center">
+       {b.find?<Input key={k+'-find'} label={b.find} value={d[k+'.find']??''} onInput={v=>set('find',v)} onSubmit={v=>set('find',v)}/>:null}
+       {views.length>1?select(kit,async v=>set('view',v.slice(v.indexOf(':')+1)),k+'-view','Show',views,view.value):null}
+     </Box>:null}
+     {found.length?<Box flexDirection="column">
+       <Box key={id+'-head'} width={room} paddingX={inset} flexDirection="row">
+         <Box flexGrow={1} flexShrink={1}><Text dimColor size="footnote">{head[0]}</Text></Box>
+         {wide?figures(head,true):null}<Box width={2} flexShrink={0}/>
+       </Box>
+       {top.map(line)}{shown.map(line)}
+     </Box>:<Box paddingX={inset}><Text>{typed?'Nothing matches “'+typed+'”.':'Nothing to list.'}</Text></Box>}
+     {left?<Box flexDirection="row" paddingX={inset} gap={term?1:'sm'} alignItems="center">
+       <Button key={id+'-more'} label="Show more" variant="secondary" onPress={()=>set('more',String(Number(d[k+'.more']||0)+1))}/>
+       <Text dimColor size="footnote">{shown.length+' of '+found.length.toLocaleString('en-US')}</Text>
+     </Box>:null}
+   </Box>
+ }
  function draw(b:Block,i:number){
    const id='b-'+i,k=b.key!
    if(b.kind==='button')return button(id,b.label,b.tone)
-   if(b.kind==='table')return table(b,id)
+   if(b.kind==='table')return b.open?browse(b,id):table(b,id)
    if(b.kind==='field')return <Box key={id} flexDirection="row">
      <Box width={12} flexShrink={0}><Text dimColor>{b.label}</Text></Box>
      <Box flexShrink={1}><Text>{b.value}</Text></Box>
@@ -84,7 +165,7 @@ export function explorePane($:EngineInterface,kit:Kit,s:PaneState,width:number,d
      const set=(v:string)=>{e.draft[k]=v}
      return <Input key={k} label={b.label} value={e.draft[k]??b.value??''} onInput={set} onSubmit={set}/>
    }
-   if(b.kind==='plot')return plot(kit,b,s.terminal)
+   if(b.kind==='plot')return b.average?bars(kit,b,term,width):plot(kit,b,term)
    if(b.kind==='row'){
      const cells=b.cells!
      if(width>=72&&b.label.length<25)return <Box key={id} flexDirection="row" justifyContent="space-between">
@@ -104,7 +185,7 @@ export function explorePane($:EngineInterface,kit:Kit,s:PaneState,width:number,d
    const sections:JSX.Element[][]=[[]]
    let row:{id:string,items:JSX.Element[]}|null=null
    const flush=()=>{
-     if(row)sections.at(-1)!.push(<Box key={'line-'+sections.length+'-'+row.id} flexDirection="row" flexWrap="wrap"
+     if(row)sections.at(-1)!.push(<Box key={'line-'+sections.length+'-'+row.id} flexDirection="row" flexWrap="wrap" paddingX={term?0:1}
        gap={term?1:'sm'} alignItems="center">{row.items}</Box>)
      row=null
    }
@@ -116,7 +197,11 @@ export function explorePane($:EngineInterface,kit:Kit,s:PaneState,width:number,d
      }
      const node=draw(b,i)
      if(!node)return
-     if(!b.line){flush();sections.at(-1)!.push(node);return}
+     if(!b.line){
+       flush()
+       sections.at(-1)!.push(b.open||term?node:<Box key={'pad-'+i} flexDirection="column" paddingX={1}>{node}</Box>)
+       return
+     }
      if(row?.id!==b.line){flush();row={id:b.line,items:[]}}
      row.items.push(node)
    })
@@ -125,8 +210,8 @@ export function explorePane($:EngineInterface,kit:Kit,s:PaneState,width:number,d
  }
  const active=q.view==='session'?'tab-session':q.view==='settings'?'tab-settings':'tab-home'
  const tab=(id:string,label:string)=><Button key={id} label={label} variant={id===active?'primary':'secondary'} onPress={()=>dispatch(id)}/>
- return <Box flexDirection="column" paddingX={term?0:1} gap={term?1:'lg'}>
-   <Box flexDirection="column" gap={term?0:'sm'}>
+ return <Box flexDirection="column" gap={term?1:'lg'}>
+   <Box flexDirection="column" paddingX={term?0:1} gap={term?0:'sm'}>
      <Box flexDirection="row" flexWrap="wrap" justifyContent="space-between" gap={term?1:'sm'}>
        <Box flexDirection="row" flexWrap="wrap" gap={term?1:'xs'}>
          {tab('tab-home','Explore')}{tab('tab-session','This conversation')}{tab('tab-settings','Settings')}
@@ -144,6 +229,6 @@ export function explorePane($:EngineInterface,kit:Kit,s:PaneState,width:number,d
      {q.view==='session'?<Text>{s.runningTurn?'Working since '+new Date(s.runningSince!).toISOString():'No active turn reported'}</Text>:null}
      {q.view==='session'||q.view==='settings'?<Text dimColor>{delivery}</Text>:null}
    </Box>
-   {e.page?layout(e.page.blocks):<Text>Reading local Claude Code history…</Text>}
+   {e.page?layout(e.page.blocks):<Box paddingX={term?0:1}><Text>Reading local Claude Code history…</Text></Box>}
  </Box>
 }

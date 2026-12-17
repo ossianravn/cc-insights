@@ -4,7 +4,8 @@ import {population,type Population} from './population.mts'
 import {describe,type Inventory} from './explore-page.mts'
 import {tokens} from './token-analysis.mts'
 import {projects,origins,mix,weights} from './project-analysis.mts'
-import {tools,results,timing,affected} from './tool-analysis.mts'
+import {results,timing,affected} from './tool-analysis.mts'
+import {tools,tool} from './tool-pages.mts'
 import {timeline,day,eventDetail,unusual} from './timeline.mts'
 import {group,measure,turns} from './measures.mts'
 import {shift} from './calendar.mts'
@@ -135,6 +136,7 @@ export function investigate(b:Builder,p:Population,i:Inventory){
  }
  case 'tokens':return tokens(b,p)
  case 'tools':return tools(b,p)
+ case 'tool':return tool(b,p)
  case 'outcomes':return results(b,p)
  case 'affected':return affected(b,p)
  case 'timing':return timing(b,p)

@@ -25,7 +25,7 @@ To go deeper, choose a view under **Investigate** and press **Open**:
 
 - **Reasoning and output** compares recorded levels. Choose a level, a daily or weekly interval and an average or median. Inspect a date to see the largest requests and compare without that day.
 - **Token consumption** separates uncached input, cache creation, cache reads and output. The component comparison uses requests with all four counts.
-- **Tools and working behaviour** shows requests for each tool per 100 model requests with complete tool lists. Open outcomes to distinguish reported errors, execution failures, denials and unknown results.
+- **Tool calls** lists every tool with its calls per 100 model requests and the share that failed. Search it, or show the largest changes or most failures first. Choose a tool to see each day and its latest calls with their result and time. Choose a call to see the request behind it. Insights does not store what a call contained.
 - **Changes and updates** shows observations and unusual days. A nearby version or setting change alone cannot establish a cause.
 - **Differences across projects** compares all work, paths measured in both periods and both periods weighted by the recent project mix.
 

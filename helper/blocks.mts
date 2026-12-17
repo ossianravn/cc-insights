@@ -21,7 +21,7 @@ export function builder(q:Picked){
  const input=(label:string,key:string,value=q[key]||'')=>add('input',label,{key,value})
  const pick=(label:string,key:string,items:string[][],value=q[key]||'',more:More={})=>add('select',label,{key,value,options:items.map(([v,l])=>({value:v!,label:l??v!})),...more})
  const field=(label:string,value:string,more:More={})=>add('field',label,{value,...more})
- const table=(label:string,head:string[],rows:string[][])=>add('table',label,{head,rows})
+ const table=(label:string,head:string[],rows:string[][],more:More={})=>add('table',label,{head,rows,...more})
  const gap=()=>add('gap','')
  const row=(label:string,a:number|null,b:number|null,rate=false,d=2)=>add('row',label,{cells:single?['Recent '+fmt(b,d)]:[sides[0]+' '+fmt(a,d),sides[1]+' '+fmt(b,d),'Change '+diff(a,b,rate)]})
  const metric=(pair:Pair,k:string,label=labels[k]!,name='',total=false)=>{

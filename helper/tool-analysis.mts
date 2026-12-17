@@ -2,43 +2,6 @@ import {outcomes} from '../core/explore.ts'
 import {fmt,type Builder} from './blocks.mts'
 import {measure,named,turns,distribution,resolved,error} from './measures.mts'
 import type {Population} from './population.mts'
-export function tools(b:Builder,p:Population){
- const {q,selected}=p,{title,text,note,go,metric,page,pick,input}=b
- const name=q.tool||''
- title(name||'Which tools did Claude request?')
- note('Calls per 100 requests with complete tool lists. Requests with no calls count. One request can ask for several calls.')
- metric(selected,'frequency','All tools')
- if(name){
-   const pair=metric(selected,'frequency',name,name)
-   for(const [i,m] of pair.entries())text((i?'Recent':'Earlier')+' / '+fmt(m.total)+' calls in '+fmt(m.n)+' eligible requests')
-   go('Daily frequency','trend',{metric:'frequency',point:''})
-   go('By project','projects',{projectMetric:'frequency'})
-   go('Requests containing '+name,'affected',{outcome:''})
-   go('All tools','tools',{tool:''})
- }
- go('Tool outcomes','outcomes');go('Timing and turns','timing');go('Main agent versus subagents','origins',{projectMetric:'frequency'})
- const table=new Map<string,number[]>()
- const denominators=selected.map((rows,i)=>{
-   for(const r of rows)for(const t of r.tools){
-     if(!table.has(t.name))table.set(t.name,[0,0])
-     if(r.complete)table.get(t.name)![i]!++
-   }
-   const n=rows.filter(r=>r.complete).length
-   note((i?'Recent':'Earlier')+' / '+n+' eligible / '+(rows.length-n)+' incomplete with '+rows.filter(r=>!r.complete).reduce((s,r)=>s+r.tools.length,0)+' known calls outside the rate')
-   return n
- })
- input('Find tool','toolSearch');go('Search tools','tools',{submit:'1'})
- pick('Order','toolOrder',[['frequency','Recent frequency'],['change','Largest change']],q.toolOrder||'frequency')
- const list=[...table].map(([tool,ns])=>{
-   const [a,c]=ns.map((n,i)=>denominators[i]?100*n/denominators[i]!:null)
-   return {tool,a:a??null,c:c??null,rank:q.toolOrder==='change'?a==null||c==null?-1:Math.abs(a-c):c??-1}
- }).sort((x,y)=>y.rank-x.rank)
- b.audit.tools=list
- go('Show all tools ('+list.length+')','tools',{toolSearch:''})
- for(const t of page(list.filter(t=>t.tool.toLowerCase().includes((q.toolSearch||'').toLowerCase())))){
-   b.row(t.tool,t.a,t.c);go('Inspect '+t.tool,'tools',{tool:t.tool})
- }
-}
 export function results(b:Builder,p:Population){
  const {q,selected}=p,{title,note,go,metric}=b
  title('Outcomes / '+(q.tool||'All tools'))
