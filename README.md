@@ -25,7 +25,7 @@ To go deeper, choose a view under **Investigate** and press **Open**:
 
 - **Reasoning and output** compares recorded levels. Choose a level, a daily or weekly interval and an average or median. Inspect a date to see the largest requests and compare without that day.
 - **Token consumption** separates uncached input, cache creation, cache reads and output. The component comparison uses requests with all four counts.
-- **Tool calls** lists every tool with its calls per 100 model requests and the share that failed. Search it, or show the largest changes or most failures first. Choose a tool to see each day and its latest calls with their result and time. Choose a call to see the request behind it: the tokens it read and wrote next to a typical request, how each of its calls ended, and the requests before and after it. For a failed call, it also shows the error Claude received.
+- **Tool calls** lists every tool with its calls per 100 model requests and the share that failed. Switch to **Tokens returned** or **Tokens written** to see how much a call's result adds to the context and how much Claude writes to make the call, with each tool's share of the total. Search the list, or show the largest changes first. Choose a tool to see the same measures by day and by Claude Code version, and its latest or largest calls. Choose a call to see the request behind it: the tokens it read and wrote next to a typical request, how each of its calls ended, and the requests before and after it. For a failed call, it also shows the error Claude received.
 - **Changes and updates** shows observations and unusual days. A nearby version or setting change alone cannot establish a cause.
 - **Differences across projects** compares all work, paths measured in both periods and both periods weighted by the recent project mix.
 
@@ -43,7 +43,7 @@ Run the `node helper/main.mts` commands in this README from the checkout or the 
 
 ## Data location
 
-On Windows, the database defaults to `%LOCALAPPDATA%/cc-insights/insights.sqlite`. Set `CC_INSIGHTS_DATA_DIR` to an absolute directory to override the default. The ledger stores usage counts, timestamps, model and configuration metadata, and stable tool names and IDs. It omits prompt text, response text, tool arguments and tool results. When you open a request with a failed call, Explore reads that call's error from its local transcript and shows it. The error can quote a command or a file. It is read again each time and never stored in the ledger, the page cache or a saved investigation.
+On Windows, the database defaults to `%LOCALAPPDATA%/cc-insights/insights.sqlite`. Set `CC_INSIGHTS_DATA_DIR` to an absolute directory to override the default. The ledger stores usage counts, timestamps, model and configuration metadata, stable tool names and IDs, and the length in characters of each tool call and result. It omits prompt text, response text, tool arguments and tool results. When you open a request with a failed call, Explore reads that call's error from its local transcript and shows it. The error can quote a command or a file. It is read again each time and never stored in the ledger, the page cache or a saved investigation.
 
 ## Add exact reasoning counts
 

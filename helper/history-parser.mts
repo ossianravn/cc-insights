@@ -1,8 +1,8 @@
 import type { TokenUsage } from '../core/observations.ts';
 import { isObject } from './protocol.mts';
-import { metadataText, reportedUsage, transcriptProposals } from './transcript-schema.mts';
+import { contentSize, metadataText, reportedUsage, transcriptProposals } from './transcript-schema.mts';
 
-export const transcriptParserVersion = 3;
+export const transcriptParserVersion = 4;
 type Scope = 'main' | 'subagent' | 'unknown';
 
 export type HistoryResponse = {
@@ -26,14 +26,17 @@ export type HistoryResponse = {
   usage: TokenUsage;
   invalidReasoning: boolean;
   completeTools?: boolean;
-  proposals: { id: string; name: string | null }[];
+  // Characters, never the text itself.
+  textSize: number;
+  proposals: { id: string; name: string | null; size: number }[];
 };
 
 export type HistoryTools = {
   kind: 'tools';
   sessionId: string;
   agentId: string | null;
-  results: { id: string; outcome: 'succeeded' | 'reported_error' }[];
+  // An outcome is missing where the row only holds more of a result, such as the text of a skill.
+  results: { id: string; outcome: 'succeeded' | 'reported_error' | null; size: number }[];
 };
 
 export type HistoryRecord = HistoryResponse | HistoryTools;
@@ -70,7 +73,7 @@ function response(row: Record<string, unknown>, message: Record<string, unknown>
     requestedModel: metadataText(row.requestedModel), reportedModel,
     effort: recordedEffort(row.effort), observedAt: Number.isSafeInteger(timestamp) && timestamp >= 0 ? timestamp : null,
     stopReason: metadataText(message.stop_reason), ...reportedUsage(message.usage),
-    proposals: tools.proposals, completeTools,
+    proposals: tools.proposals, textSize: tools.text, completeTools,
   };
 }
 
@@ -85,14 +88,16 @@ export function parseHistoryRecord(line: string): HistoryRecord | 'invalid' | nu
   const sessionId = metadataText(row.sessionId);
   if (!sessionId) return null;
   if (row.type === 'assistant') return response(row, row.message, sessionId);
-  if (row.type !== 'user' || !Array.isArray(row.message.content)) return null;
+  if (row.type !== 'user') return null;
   const results: HistoryTools['results'] = [];
-  for (const block of row.message.content) {
+  for (const block of Array.isArray(row.message.content) ? row.message.content : []) {
     if (!isObject(block) || block.type !== 'tool_result') continue;
     const id = metadataText(block.tool_use_id);
     if (id && (block.is_error === undefined || typeof block.is_error === 'boolean')) {
-      results.push({ id, outcome: block.is_error === true ? 'reported_error' : 'succeeded' });
+      results.push({ id, outcome: block.is_error === true ? 'reported_error' : 'succeeded', size: contentSize(block.content) });
     }
   }
+  const source = row.isMeta === true ? metadataText(row.sourceToolUseID) : null;
+  if (!results.length && source) results.push({ id: source, outcome: null, size: contentSize(row.message.content) });
   return results.length ? { kind: 'tools', sessionId, agentId: metadataText(row.agentId), results } : null;
 }

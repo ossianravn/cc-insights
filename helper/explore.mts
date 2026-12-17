@@ -16,7 +16,7 @@ const hash=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('h
 const live=(db:DatabaseSync)=>String(db.prepare("SELECT id||'-'||n rev FROM explore_revision").get()!.rev)
 const cacheFile=(db:DatabaseSync)=>{const file=db.location?.();return file?join(dirname(file),'explore-v4.cache'):null}
 // First line of the facts cache: format, ledger revision, and when the ledger was read.
-const format='5'
+const format='7'
 function header(line:string){
  const [kind,revision,at]=line.split(' ')
  return kind===format&&revision&&Number(at)?{revision,at:Number(at)}:null
@@ -164,7 +164,7 @@ function cachedPage(db:DatabaseSync,input:Picked):Page{
  const stamp=transaction(db,()=>{
    const current=live(db),saved=reuse?peek(db):null
    const older=saved&&saved.revision!==current&&usable(saved.revision,current,expected)?saved:null
-   return {version:'0.7.9',rev:older?.revision??current,
+   return {version:'0.8.0',rev:older?.revision??current,
      status:sources(db).map(s=>[!!s.pending,!!s.requested,s.issues]),
      today:calendar(zone).day(older?.at??Date.now()),selection}
  },'read')

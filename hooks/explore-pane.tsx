@@ -30,7 +30,9 @@ const day=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',timeZone:
 // One bar per day or week, the earlier period to the left of the recent one, each under its own average.
 function bars(kit:Kit,b:Block,terminal:boolean,width:number){
  const {Box,Text,Svg}=kit,pts=b.points!,max=Math.max(...pts.map(p=>p.value??0))||1
- const fmt=(n:number|null|undefined)=>n==null?'no data':n.toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1})
+ // Rates are read to a tenth, token counts as whole numbers.
+ const digits=max>=1000||/^Tokens/.test(b.label)?0:1
+ const fmt=(n:number|null|undefined)=>n==null?'no data':n.toLocaleString('en-US',{minimumFractionDigits:digits,maximumFractionDigits:digits})
  const on=(d:string)=>day.format(Date.parse(d+'T00:00Z'))
  const groups=b.average!.length>1?[pts.filter(p=>p.date<b.split!),pts.filter(p=>p.date>=b.split!)]:[pts]
  const titles=groups.map((_,i)=>(groups.length>1&&!i?'Earlier':'Recent')+' average '+fmt(b.average![i]))

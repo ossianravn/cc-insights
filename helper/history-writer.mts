@@ -99,14 +99,24 @@ export function historyWriter(db: DatabaseSync) {
     INSERT INTO transcript_effort_evidence (transcript_id, resolver_version) VALUES (?, 2) ON CONFLICT DO NOTHING
   `);
   const addProposal = db.prepare(`
-    INSERT INTO transcript_tool_proposals (response_id, tool_use_id, name) VALUES (?, ?, ?)
-    ON CONFLICT (response_id, tool_use_id) DO UPDATE SET name = COALESCE(transcript_tool_proposals.name, excluded.name)
+    INSERT INTO transcript_tool_proposals (response_id, tool_use_id, name, size) VALUES (?, ?, ?, ?)
+    ON CONFLICT (response_id, tool_use_id) DO UPDATE SET name = COALESCE(transcript_tool_proposals.name, excluded.name),
+      size = excluded.size
   `);
   const addResult = db.prepare(`
-    INSERT INTO transcript_tool_results (session_id, agent_key, tool_use_id, outcome) VALUES (?, ?, ?, ?)
-    ON CONFLICT (session_id, agent_key, tool_use_id) DO UPDATE SET outcome = 'conflict'
-    WHERE transcript_tool_results.outcome <> excluded.outcome
+    INSERT INTO transcript_tool_results (session_id, agent_key, tool_use_id, outcome, size) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (session_id, agent_key, tool_use_id) DO UPDATE SET size = MAX(COALESCE(size, 0), excluded.size),
+      outcome = CASE WHEN outcome = excluded.outcome THEN outcome ELSE 'conflict' END
+    WHERE outcome <> excluded.outcome OR size IS NULL OR size < excluded.size
   `);
+  // A skill's own result only says that it started, and its text follows in a row of its own. The larger of
+  // the two is kept, so reading the file again changes nothing.
+  const followResult = db.prepare(`
+    UPDATE transcript_tool_results SET size = ?4
+    WHERE session_id = ?1 AND agent_key = ?2 AND tool_use_id = ?3 AND COALESCE(size, 0) < ?4
+  `);
+  const addText = db.prepare(`INSERT INTO response_text VALUES(?,?,?)
+    ON CONFLICT(response_id,record_key) DO UPDATE SET size=excluded.size WHERE size<>excluded.size`);
 
   const coverage = db.prepare(`INSERT INTO proposal_coverage VALUES(?,?,?)
     ON CONFLICT(response_id) DO UPDATE SET complete=min(complete,excluded.complete),
@@ -118,7 +128,10 @@ export function historyWriter(db: DatabaseSync) {
   return (record: HistoryRecord, path: string) => {
     if (record.kind === 'tools') {
       ensureSession.run(record.sessionId, null);
-      for (const tool of record.results) addResult.run(record.sessionId, record.agentId ?? '', tool.id, tool.outcome);
+      for (const tool of record.results) {
+        if (tool.outcome) addResult.run(record.sessionId, record.agentId ?? '', tool.id, tool.outcome, tool.size);
+        else followResult.run(record.sessionId, record.agentId ?? '', tool.id, tool.size);
+      }
       return 0;
     }
 
@@ -172,8 +185,9 @@ export function historyWriter(db: DatabaseSync) {
     for (const tool of record.proposals) {
       const prior=disagreement.get(saved.id,tool.id);
       if (prior && prior.name!==tool.name) complete=false;
-      addProposal.run(saved.id, tool.id, tool.name);
+      addProposal.run(saved.id, tool.id, tool.name, tool.size);
     }
+    if (record.textSize && record.sourceRecordId) addText.run(saved.id, record.sourceRecordId, record.textSize);
     coverage.run(saved.id,+complete,record.entrypoint);
     return existingStop === null && stop !== null ? 1 : 0;
   };

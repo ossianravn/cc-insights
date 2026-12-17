@@ -1,6 +1,7 @@
 {
   "extends": "./.claude-plugin/types/tsconfig.json",
   "compilerOptions": {
+    "noEmit": true,
     "allowImportingTsExtensions": true,
     "typeRoots": ["./.claude-plugin/types", "./node_modules/@types"],
     "types": ["claude-code", "claude-code-tools", "claude-code-mcp", "node"]

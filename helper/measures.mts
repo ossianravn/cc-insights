@@ -20,8 +20,16 @@ export const resolved=(t:Tool)=>error(t)||t.outcome==='succeeded'
 export const paired=(r:Fact)=>r.output!=null&&r.reasoning!=null&&r.reasoning<=r.output&&!r.issue
 export const components=(r:Fact)=>[r.input,r.write,r.read,r.output].every(v=>v!=null&&v>=0)
 export const named=(r:Fact,name='')=>name?r.tools.filter(t=>t.name===name):r.tools
+// Measures that can be narrowed to one tool.
+export const ofTool=(k:string)=>['frequency','returned','written'].includes(k)
+// Measures with one sample for each call instead of each request.
+const perCall:Record<string,(t:Tool)=>number|null|undefined>={
+ failure:t=>resolved(t)?+error(t):null,toolTime:t=>t.ms==null?null:t.ms/1000,
+ returned:t=>t.returned,written:t=>t.written
+}
 export function value(r:Fact,k:string,name=''):number|null{
  switch(k){
+ case 'returned':case 'written':return distribution(named(r,name).flatMap(t=>t[k]??[])).mean
  case 'count':return 1
  case 'duration':return r.start!=null&&r.end!=null&&r.end>=r.start?(r.end-r.start)/1000:null
  case 'calls':case 'frequency':return r.complete?named(r,name).length:null
@@ -37,12 +45,10 @@ export function measure(rows:Fact[],metric:string,name=''){
  let conflict=0,invalid=0
  for(const r of rows){
    const before=samples.length
-   if(metric==='failure'||metric==='toolTime'){
+   if(perCall[metric]){
      for(const t of named(r,name)){
-       if(metric==='failure'&&resolved(t))samples.push(+error(t))
-       else if(metric==='toolTime'&&t.ms!=null)samples.push(t.ms/1000)
-       else continue
-       invocations.push([r.id,t.id])
+       const v=perCall[metric](t)
+       if(v!=null){samples.push(v);invocations.push([r.id,t.id])}
      }
    }else{
      const v=value(r,metric,name)
@@ -57,7 +63,7 @@ export function measure(rows:Fact[],metric:string,name=''){
    if(samples.length>before)ids.push(r.id)
  }
  const stats=distribution(samples),scale=['failure','frequency'].includes(metric)?100:1
- const denominatorUnit=['failure','toolTime'].includes(metric)?'invocations':'model requests'
+ const denominatorUnit=perCall[metric]?'invocations':'model requests'
  const unit=metric==='failure'?'percent':metric==='frequency'?'calls per 100 eligible requests':
    ['duration','toolTime'].includes(metric)?'seconds':['calls','completed'].includes(metric)?'calls':metric==='count'?'requests':'tokens'
  return {method:'explore/1',metric,name,unit,denominatorUnit,statistic:scale===100?'aggregate rate':'mean',

@@ -2,7 +2,7 @@ import {explain,labels,routes,type Picked} from '../core/explore.ts'
 import {builder,cap,diff,fmt,type Builder} from './blocks.mts'
 import {friendly,paths,type Population} from './population.mts'
 import {buckets} from './calendar.mts'
-import {change,group,measure} from './measures.mts'
+import {change,group,measure,ofTool} from './measures.mts'
 import type {Fact} from './facts.mts'
 import {investigate} from './investigate.mts'
 import {record,request} from './request-page.mts'
@@ -95,7 +95,7 @@ export function describe(rows:Fact[]){
 }
 function trend(b:Builder,p:Population){
  const {q,dates,selected}=p,{title,pick,go,text,note,add,metric}=b
- const k=q.metric||'reasoning',name=k==='frequency'?q.tool||'':'',weekly=q.unit==='week'
+ const k=q.metric||'reasoning',name=ofTool(k)?q.tool||'':'',weekly=q.unit==='week'
  const ranges=dates.earlier?[dates.earlier,dates.recent]:[dates.recent]
  const rows=selected.flat(),byDay=group(rows,r=>r.day)
  const median=q.stat==='median'&&k!=='frequency'
@@ -181,7 +181,7 @@ export function render(p:Population,inventory:Inventory){
  case 'trend':trend(b,p);break
  case 'bucket':{
    const rows=selected.flat().filter(r=>r.day>=q.date!&&r.day<=q.until!)
-   const m=measure(rows,q.metric||'reasoning',q.metric==='frequency'?q.tool:'')
+   const m=measure(rows,q.metric||'reasoning',ofTool(q.metric||'')?q.tool:'')
    title(q.date+' through '+q.until+' / '+labels[m.metric])
    records(rows,new Set(m.ids));break
  }

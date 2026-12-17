@@ -1,5 +1,9 @@
 import type {DatabaseSync} from 'node:sqlite'
-export type Tool={id:string,name:string,outcome:string,native?:string,reported?:string,ms?:number}
+import {paired} from './measures.mts'
+export type Tool={id:string,name:string,outcome:string,native?:string,reported?:string,ms?:number,
+ // Tokens Claude wrote to make the call, and tokens its result added to the context.
+ written?:number,returned?:number
+}
 export type Fact={
  id:number,session:string|null,agent:string|null,step:number|null,turn:string|null,finish:number|null,turnMs:number|null,gap:number,
  model:string,scope:string,project:string|null,version:string|null,entry:string|null,roots:string[],path:string|null,
@@ -52,14 +56,48 @@ const sql=`SELECT r.id,r.session_id session,r.agent_id agent,r.step_index step,r
  LEFT JOIN assignment_observations a ON a.id=r.assignment_observation_id
  LEFT JOIN turns t ON t.session_id=r.session_id AND t.turn_id=r.turn_id AND t.agent_key=coalesce(r.agent_id,'')
  ORDER BY r.ended_at,r.id`
+const context=(r:Fact)=>r.input==null||r.write==null||r.read==null?null:r.input+r.write+r.read
+// Characters recorded for the calls of one request: what Claude wrote for each, what each returned, and the text beside them.
+type Sizes={wrote:(number|null)[],got:(number|null)[],text:number}
+// The wrapping around every call and every result takes some tokens as well.
+const wrapping=60,perToken=2.3
+function divide(tokens:number,sizes:(number|null)[],beside=0){
+ const total=sizes.reduce<number>((n,v)=>n+v!+wrapping,beside)
+ return sizes.map(v=>Math.round(tokens*(v!+wrapping)/total))
+}
+// Token counts belong to whole requests, so the calls of one request share them by the characters each call held.
+function measureCalls(rows:Fact[],sizes:Map<Fact,Sizes>){
+ const last=new Map<string,Fact>()
+ for(const next of rows){
+   const own=sizes.get(next)
+   if(own&&paired(next)&&own.wrote.every(v=>v!=null))
+     divide(next.output!-next.reasoning!,own.wrote,own.text).forEach((v,i)=>{next.tools[i]!.written=v})
+   if(!next.session||next.end==null)continue
+   const key=JSON.stringify([next.session,next.agent,next.scope]),r=last.get(key),held=r&&sizes.get(r)
+   last.set(key,next)
+   // No source counts the tokens of a result. The same agent's next request holds everything this one held, plus
+   // what Claude wrote and what its tools returned, so the rest of the growth is the results. A compacted context,
+   // another model's tokens or a missing step would give a wrong difference, so those stay unknown.
+   if(!held||r.model!==next.model||held.got.some(v=>v==null))continue
+   if(r.turn&&r.turn===next.turn&&r.step!=null&&next.step!=null&&next.step!==r.step+1)continue
+   const before=context(r),after=context(next)
+   if(before==null||after==null||r.output==null||after-before<r.output)continue
+   const added=after-before-r.output,expected=held.got.reduce<number>((n,v)=>n+v!+wrapping,0)/perToken
+   // Growth far beyond what came back is something else, such as instructions sent again.
+   if(added>3*(expected+200)&&added-expected>4000)continue
+   divide(added,held.got).forEach((v,i)=>{r.tools[i]!.returned=v})
+ }
+ return rows
+}
 export function facts(db:DatabaseSync):Fact[]{
- const archived=db.prepare(`SELECT p.name,min(t.outcome) lo,max(t.outcome) hi FROM transcript_tool_proposals p
+ const archived=db.prepare(`SELECT p.name,p.size wrote,max(t.size) got,min(t.outcome) lo,max(t.outcome) hi FROM transcript_tool_proposals p
  LEFT JOIN transcript_memberships m ON m.response_id=p.response_id
  LEFT JOIN transcript_tool_results t ON t.session_id=m.session_id AND t.agent_key=? AND t.tool_use_id=p.tool_use_id
  WHERE p.response_id=? AND p.tool_use_id=?`)
  const native=db.prepare('SELECT * FROM tool_calls LEFT JOIN execution_stage USING(session_id,tool_use_id) WHERE session_id=? AND agent_id IS ? AND tool_use_id=?')
  const proposals=db.prepare('SELECT tool_use_id FROM transcript_tool_proposals WHERE response_id=?')
- return Array.from(db.prepare(sql).iterate(),raw=>{
+ const beside=db.prepare('SELECT coalesce(sum(size),0) n FROM response_text WHERE response_id=?'),sizes=new Map<Fact,Sizes>()
+ const rows=Array.from(db.prepare(sql).iterate(),raw=>{
    const {archive,nativeTools,proposals:ids,roots,complete,...rest}=raw
    const r=rest as unknown as Fact
    if(String(r.conflicts).includes('"effort"'))r.state='conflict'
@@ -69,16 +107,20 @@ export function facts(db:DatabaseSync):Fact[]{
    const names:string[]=JSON.parse(String(raw.names??'[]'))
    r.complete=archive==null?raw.nativeComplete===1:complete===1&&
      (nativeTools==null||all.size===new Set(live).size&&all.size===new Set(saved).size)
+   const held:Sizes={wrote:[],got:[],text:0}
    r.tools=Array.from(all,id=>{
      const a=archive==null?undefined:archived.get(r.agent??'',archive,id),n=nativeTools==null?undefined:native.get(r.session,r.agent,id)
      const reported=a?.lo!==a?.hi?'conflict':a?.lo?String(a.lo):undefined
      const direct=n?.outcome==='execution_error'&&n.ran===0?'reported_error':n?.outcome?String(n.outcome):undefined
+     held.wrote.push(a?.wrote==null?null:Number(a.wrote));held.got.push(a?.got==null?null:Number(a.got))
      if(a?.name&&n?.name&&a.name!==n.name)r.complete=false
      const ms=n&&n.ran!==0&&direct!=='denied'?Number(n.ended_at)-Number(n.started_at):-1
      return {id,name:String(n?.name??a?.name??names[live.indexOf(id)]??'Unknown tool'),native:direct,reported,outcome:outcome(direct,reported),ms:ms>=0?ms:undefined}
    })
+   if(archive!=null&&r.complete&&r.tools.length){held.text=Number(beside.get(archive)!.n);sizes.set(r,held)}
    return Object.assign(r,classify(r),{roots:JSON.parse(String(roots)),day:''})
  })
+ return measureCalls(rows,sizes)
 }
 
 // A transcript can cover an entire session without identifying a tool-free

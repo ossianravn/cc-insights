@@ -1,6 +1,6 @@
 import {labels} from '../core/explore.ts'
 import {fmt,sign,diff,type Builder,type Pair} from './blocks.mts'
-import {group,measure,sum} from './measures.mts'
+import {group,measure,ofTool,sum} from './measures.mts'
 import type {Population} from './population.mts'
 export function mix(pair:Pair,k:string,name=''){
  const [a,c]=pair.map(rows=>group(rows,r=>r.project||''))
@@ -18,10 +18,10 @@ export function mix(pair:Pair,k:string,name=''){
 }
 export function projects(b:Builder,p:Population){
  const {q,selected}=p,{title,text,note,go,metric,pick,input,page}=b
- const k=q.projectMetric||'reasoning',name=k==='frequency'?q.tool:''
+ const k=q.projectMetric||'reasoning',name=ofTool(k)?q.tool:''
  title('Differences across projects')
- pick('Measure','projectMetric',['reasoning','output','processed','frequency'].map(x=>[x,labels[x]!]),k)
- if(name)text('Requested '+name+' calls per 100 eligible requests')
+ pick('Measure','projectMetric',['reasoning','output','processed','frequency','returned','written'].map(x=>[x,labels[x]!]),k)
+ if(name)text(k==='frequency'?'Requested '+name+' calls per 100 eligible requests':labels[k]+' / '+name)
  note('Each working directory counts as a separate path. Unknown paths count only in all work.')
  metric(selected,k,'All selected work',name)
  const m=mix(selected,k,name)
@@ -75,8 +75,8 @@ export function origins(b:Builder,p:Population){
  for(const [origin,rs] of group(p.selected.flat(),r=>r.scope)){
    const pair=p.pair(rs),label=origin==='main'?'Main agent':origin
    b.title(label)
-   for(const k of ['reasoning','output',...(p.q.projectMetric==='frequency'?['frequency']:[])])
-     b.metric(pair,k,label+' / '+labels[k]+(k==='frequency'?' / '+(p.q.tool||'all tools'):''),k==='frequency'?p.q.tool:'')
+   for(const k of ['reasoning','output',...(ofTool(p.q.projectMetric||'')?[p.q.projectMetric!]:[])])
+     b.metric(pair,k,label+' / '+labels[k]+(ofTool(k)?' / '+(p.q.tool||'all tools'):''),ofTool(k)?p.q.tool:'')
    b.go('Investigate '+label,'home',{origin})
  }
  b.go('Include every origin','origins',{origin:''})

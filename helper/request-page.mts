@@ -3,7 +3,7 @@ import {labels,type Picked} from '../core/explore.ts'
 import {cap,fmt,type Builder} from './blocks.mts'
 import {span} from './explore-page.mts'
 import type {Fact} from './facts.mts'
-import {distribution,error,value} from './measures.mts'
+import {distribution,error,sum,value} from './measures.mts'
 import {friendly,inside,type Population} from './population.mts'
 import {results,took,toolName} from './tool-pages.mts'
 const find=(p:Population)=>p.turnRows.find(r=>String(r.id)===p.q.id)
@@ -48,7 +48,9 @@ export function request(b:Builder,p:Population){
  if(usual&&r.output!=null&&r.output/usual>=3)said.push('That is '+fmt(r.output/usual,0)+' times the output of a typical request like it.')
  const cached=context&&context>=20000?100*r.read!/context:null
  if(cached!=null&&cached<50)said.push((cached<1?'Almost none':'Only '+fmt(cached,0)+'%')+' of the context came from the cache.')
- b.text([...said,ending(r)].join(' '))
+ const added=r.tools.flatMap(t=>t.returned??[])
+ const back=added.length?(added.length===1?'Its result':'Together, the results')+' added '+fmt(sum(added))+' tokens to the context.':''
+ b.text([...said,ending(r),back].filter(Boolean).join(' '))
  const turn=r.turn?p.turnRows.filter(x=>x.session===r.session&&x.agent===r.agent&&x.turn===r.turn):[]
  const source:Record<string,string>={verified:', confirmed',observed:', from recorded settings'}
  b.gap()
@@ -60,7 +62,9 @@ export function request(b:Builder,p:Population){
  if(r.version)b.field('Client','Claude Code '+r.version)
  if(r.tools.length){
    b.title('Tool calls')
-   b.table('Tool calls',['Tool','Result','Took'],r.tools.map(t=>[toolName(t.name).tool,results.find(([,,is])=>is(t))?.[1]??cap(t.outcome),took(t.ms)]),
+   const sizes=r.tools.some(t=>t.written!=null||t.returned!=null)
+   b.table('Tool calls',['Tool','Result','Took',...(sizes?['Written','Returned']:[])],r.tools.map(t=>[toolName(t.name).tool,
+     results.find(([,,is])=>is(t))?.[1]??cap(t.outcome),took(t.ms),...(sizes?[t.written,t.returned].map(v=>v==null?'–':fmt(v)):[])]),
      {key:'asked',after:r.tools.map(t=>toolName(t.name).server),open:r.tools.map(t=>({view:'tool',tool:t.name,page:'0'})),
        views:[{value:'all',label:'All',rows:r.tools.map((_,n)=>n)}]})
    const failed=r.tools.filter(error)

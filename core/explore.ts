@@ -33,7 +33,7 @@ export const labels:Record<string,string>={
  input:'Uncached input',write:'Cache creation',read:'Cache reads',other:'Other output',
  calls:'Requested calls',frequency:'Calls per 100 requests',completed:'Completed calls',
  failure:'Recorded failure rate (%)',duration:'Request seconds',turns:'Requests per recorded turn',turnTime:'Turn seconds',
- toolTime:'Tool seconds',count:'Model requests'
+ toolTime:'Tool seconds',count:'Model requests',returned:'Tokens returned per call',written:'Tokens written per call'
 }
 export const outcomes=['succeeded','reported_error','execution_error','denied','unresolved','conflict']
 export const explain='Claude Code can call the model several times for one instruction. Each recorded final response counts as a model request, including steps that ask to use tools.'

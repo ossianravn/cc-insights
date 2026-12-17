@@ -187,6 +187,43 @@ test('a failed call is explained from its transcript, and that text is never sto
  unlinkSync(file)
  assert.ok(open().some(b=>/that file is gone/.test(b.label)))
 })
+test('each call carries the tokens it took to write and the tokens it returned, and the ledger keeps only lengths',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'sizes-')),file=join(dir,'fixture.jsonl'),path=join(dir,'ledger.sqlite'),db=openLedger(path)
+ t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true})})
+ const text=(n:number)=>'kept-out '.repeat(n).slice(0,n)
+ const ask=(id:number,context:number,output:number,content:unknown[],reasoning?:number)=>({type:'assistant',sessionId:'s',uuid:'u'+id,isSidechain:false,
+   timestamp:new Date(now+id*1000).toISOString(),message:{id:'m'+id,model:'m',stop_reason:'tool_use',content,
+   usage:{input_tokens:context,cache_read_input_tokens:0,cache_creation_input_tokens:0,output_tokens:output,...(reasoning==null?{}:{output_tokens_details:{thinking_tokens:reasoning}})}}})
+ const call=(id:string,name:string,input={})=>({type:'tool_use',id,name,input})
+ const back=(id:string,content:unknown)=>({type:'user',sessionId:'s',isSidechain:false,message:{content:[{type:'tool_result',tool_use_id:id,content}]}})
+ writeFileSync(file,[
+   // 240 tokens without reasoning, over two calls of 40 characters and 40 characters beside them. Each call has 60 more around it.
+   ask(1,1000,340,[{type:'text',text:text(40)},call('a','Bash',{command:text(33)}),call('b','Read',{file_path:text(31)})],100),
+   back('a',text(240)),back('b',[{type:'text',text:text(40)}]),
+   ask(2,1740,10,[call('c','Skill')]),
+   back('c','Launching'),{type:'user',sessionId:'s',isSidechain:false,isMeta:true,sourceToolUseID:'c',message:{content:[{type:'text',text:text(1000)}]}},
+   // Nine thousand tokens after a short result came from somewhere else.
+   ask(3,2250,10,[call('d','Read')]),back('d',text(5)),ask(4,11260,10,[call('e','Read')]),back('e',text(5)),
+   // A shorter context was compacted.
+   ask(5,3000,10,[])].map(x=>JSON.stringify(x)+'\n').join(''))
+ importHistory(db,[file])
+ const sizes=()=>Object.fromEntries(facts(db).flatMap(r=>r.tools.map(x=>[x.id,[x.written,x.returned]])))
+ const expected={a:[100,300],b:[100,100],c:[undefined,500],d:[undefined,undefined],e:[undefined,undefined]}
+ assert.deepEqual(sizes(),expected)
+ assert.equal(db.prepare("SELECT size FROM transcript_tool_results WHERE tool_use_id='c'").get()!.size,1000)
+ db.exec('UPDATE ingestion_cursors SET parser_version=3');importHistory(db,[file]);assert.deepEqual(sizes(),expected)
+ const rows=facts(db)
+ assert.equal(measure(rows,'returned').mean,300);assert.equal(measure(rows,'returned','Read').mean,100);assert.equal(measure(rows,'written').n,2)
+ const open=(q:object)=>explore(db,{zone:'UTC',period:'all',...q}).blocks,table=open({view:'tools',toolMetric:'returned'}).find(b=>b.kind==='table')!
+ assert.deepEqual(table.rows!.find(r=>r[0]==='Bash')!.filter(v=>v!=='–'),['Bash','300','33.3%'])
+ assert.ok(open({view:'request',id:String(rows[0]!.id)}).some(b=>b.label.includes('the results added 400 tokens to the context')))
+ db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+ for(const name of readdirSync(dir).filter(f=>f!=='fixture.jsonl'))assert.ok(!readFileSync(join(dir,name)).includes('kept-out'),name)
+ // History saved before sizes were recorded shows the page it had.
+ const old=rows.map(r=>({...r,tools:r.tools.map(({written,returned,...x})=>x)})),shown=render(population(old,{zone:'UTC',period:'all',view:'tools',toolMetric:'returned'},now+day),inventory)
+ assert.deepEqual(Object.keys(shown.audit),['All tools','tools'])
+ assert.ok(!shown.blocks.some(b=>/Tokens returned/.test(b.label)))
+})
 test('actual importer preserves partial evidence, outcomes, old identities, saved membership and offline replay',t=>{
  const dir=mkdtempSync(join(tmpdir(),'explore-')),file=join(dir,'fixture.jsonl'),db=openLedger(join(dir,'ledger.sqlite'))
  t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true})})

@@ -2,7 +2,7 @@ import {labels} from '../core/explore.ts'
 import {fmt,type Builder} from './blocks.mts'
 import {days,shift} from './calendar.mts'
 import type {Fact} from './facts.mts'
-import {distribution,group,measure,sum,value} from './measures.mts'
+import {distribution,group,measure,ofTool,sum,value} from './measures.mts'
 import {inside,type Population} from './population.mts'
 export function unusual(p:Population){
  const groups=group(p.rows,r=>r.day),flags=[]
@@ -116,7 +116,7 @@ export function day(b:Builder,p:Population){
    if(key==='version')b.text([...groups.keys()].filter(Boolean).join(', ')||'Version unavailable')
  }
  b.note('Rest excludes this day from its own comparison period.')
- for(const key of new Set([k,'output','reasoning','processed']))b.metric([rest,rows],key,labels[key],key==='frequency'?q.tool:'')
+ for(const key of new Set([k,'output','reasoning','processed']))b.metric([rest,rows],key,labels[key],ofTool(key)?q.tool:'')
  const ranked=rows.flatMap(r=>{const v=value(r,k,q.tool);return v==null?[]:[{r,v}]}).sort((a,c)=>c.v-a.v||a.r.id-c.r.id)
  const total=sum(ranked.map(x=>x.v)),top=sum(ranked.slice(0,3).map(x=>x.v))
  b.title('Largest contributors / '+labels[k])

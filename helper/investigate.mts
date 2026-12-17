@@ -7,7 +7,7 @@ import {projects,origins,mix,weights} from './project-analysis.mts'
 import {results,timing,affected} from './tool-analysis.mts'
 import {tools,tool} from './tool-pages.mts'
 import {timeline,day,eventDetail,unusual} from './timeline.mts'
-import {group,measure,turns} from './measures.mts'
+import {group,measure,ofTool,turns} from './measures.mts'
 import {shift} from './calendar.mts'
 function summary(b:Builder,p:Population){
  const {q,selected}=p,{title,text,note,go,metric,input}=b
@@ -18,7 +18,7 @@ function summary(b:Builder,p:Population){
    note('Median '+fmt(a.median)+' to '+fmt(c.median)+' / p90 '+fmt(a.p90)+' to '+fmt(c.p90))
  }
  title('What affects the comparison?')
- const k=q.projectMetric||'reasoning',m=mix(selected,k,k==='frequency'?q.tool:'')
+ const k=q.projectMetric||'reasoning',m=mix(selected,k,ofTool(k)?q.tool:'')
  b.audit.weights=m.paths
  if(m.shared.length){
    text(labels[k]+' fell in '+m.lower+' of '+m.shared.length+' shared paths and rose in '+m.higher+'.')
