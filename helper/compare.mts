@@ -1,4 +1,3 @@
-import { basename } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { instant } from './query.mts';
 
@@ -46,13 +45,16 @@ type Row = {
   shape: string | null; request_id: string | null;
 };
 
+// A project is a folder and everything beneath it: a session that works from a subfolder is still in the project.
+// It is named by its path, or by the name of the folder alone.
 const sameProject = (project: string | null, wanted: string) => {
   if (project === null) return false;
-  const a = project.toLowerCase(), b = wanted.toLowerCase();
-  return a === b || (!/[\\/]/.test(wanted) && basename(a.replace(/\\/g, '/')) === b);
+  const folders = (path: string) => path.toLowerCase().split(/[\\/]+/).filter(Boolean);
+  const a = folders(project), b = folders(wanted);
+  return /[\\/]/.test(wanted) ? b.every((folder, index) => a[index] === folder) : b.length === 1 && a.includes(b[0]!);
 };
 
-function select(db: DatabaseSync, span: Period, filters: Filters): Row[] {
+export function select(db: DatabaseSync, span: Period, filters: Filters): Row[] {
   const where = ['at >= ?', 'at < ?'], values: string[] = [span.from, span.to];
   for (const column of ['model', 'effort', 'scope'] as const) {
     if (filters[column] !== undefined) { where.push(`${column} = ?`); values.push(filters[column]); }
@@ -97,7 +99,7 @@ const rate = (over: number, value: number | null): Side => ({ n: over, mean: ove
 const total = (rows: readonly Row[], pick: (row: Row) => number | null) => rows.reduce((sum, row) => sum + (pick(row) ?? 0), 0);
 
 // What each conversation that began in the period started with.
-function starts(db: DatabaseSync, span: Period, rows: readonly Row[]) {
+export function starts(db: DatabaseSync, span: Period, rows: readonly Row[]) {
   const from = Date.parse(span.from), to = Date.parse(span.to);
   const first = new Map<string, Row>();
   for (const row of rows) {
@@ -114,7 +116,7 @@ function starts(db: DatabaseSync, span: Period, rows: readonly Row[]) {
     SELECT kind, count(DISTINCT name) AS names, COALESCE(sum(size), 0) AS size, COALESCE(sum(item_count), 0) AS items
     FROM main.setup_items WHERE session_id = ? AND agent_id = '' AND observed_at <= ? GROUP BY kind
   `);
-  const found: { context: number | null; requests: number; shape: { system: number; tools: number; count: number } | null;
+  const found: { row: Row; context: number | null; requests: number; shape: { system: number; tools: number; count: number } | null;
     setup: Map<string, { names: number; size: number; items: number }> | null }[] = [];
   for (const [id, row] of first) {
     const whole = conversation.get(id)!;
@@ -124,7 +126,7 @@ function starts(db: DatabaseSync, span: Period, rows: readonly Row[]) {
     const sent = row.shape === null ? undefined : shape.get(row.shape);
     const items = setup.all(id, whole.first);
     found.push({
-      context: row.context_tokens, requests: Number(whole.requests),
+      row, context: row.context_tokens, requests: Number(whole.requests),
       shape: sent ? { system: Number(sent.system_size), tools: Number(sent.tools_size), count: Number(sent.tool_count) } : null,
       setup: items.length ? new Map(items.map(item => [String(item.kind), { names: Number(item.names), size: Number(item.size), items: Number(item.items) }])) : null,
     });
@@ -143,9 +145,9 @@ function failedCalls(db: DatabaseSync, span: Period, ids: ReadonlySet<string>) {
 }
 
 // The automatic compactions of the main agent in the period, in the conversations the requests come from.
-function compactions(db: DatabaseSync, span: Period, conversations: ReadonlySet<string>) {
-  return (db.prepare(`SELECT conversation, context_before, context_after FROM compactions
-    WHERE at >= ? AND at < ? AND agent IS NULL AND trigger = 'auto'`).all(span.from, span.to) as { conversation: string; context_before: number | null; context_after: number | null }[])
+export function compactions(db: DatabaseSync, span: Period, conversations: ReadonlySet<string>) {
+  return (db.prepare(`SELECT conversation, at, context_before, context_after FROM compactions
+    WHERE at >= ? AND at < ? AND agent IS NULL AND trigger = 'auto'`).all(span.from, span.to) as { conversation: string; at: string; context_before: number | null; context_after: number | null }[])
     .filter(row => conversations.has(row.conversation));
 }
 

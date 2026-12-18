@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { gunzipSync } from 'node:zlib';
 
 const plugin = join(import.meta.dirname, '..');
 const line = (record: object) => JSON.stringify(record) + '\n';
@@ -250,6 +251,64 @@ test('a new content that did not replace the one before it is a variant, not a g
   const spanning = work.json(['compare', '2026-11-02..2026-11-03', '2026-11-04..2026-11-05', '--no-scan']);
   assert.deepEqual(spanning.updatesInside, { earlier: [], recent: [{ version: '2.2.0', day: '2026-11-05' }] });
   assert.match(spanning.notes.join('\n'), /The recent period spans an update of Claude Code: 2\.2\.0 was first seen on 2026-11-05\. .*To see what came with it, split at its day: compare --around 2026-11-05\./);
+});
+
+test('the overview page carries numbers without ids or wording, and its figures are those of compare', async t => {
+  // A session that works from a folder inside alpha is still in alpha.
+  const work = workspace(t, [{ id: 'alpha-web', day: 3, hour: 12, project: 'C:/work/alpha/apps/web', shape: 'bbbbbbbbbbbbbbbb',
+    requests: [{ context: [10, 900, 90], output: 70, seconds: 3, calls: [{ id: 'call-6', failed: true }], ends: true }] }]);
+  const page = work.json(['page']);
+  assert.equal(page.path, join(work.root, 'data', 'pages', 'overview.html'));
+  const html = readFileSync(page.path, 'utf8');
+  const packed = /<script type="text\/plain" id="data">([^<]+)<\/script>/.exec(html)![1]!;
+  const json = gunzipSync(Buffer.from(packed, 'base64')).toString(), data = JSON.parse(json);
+
+  assert.deepEqual([data.firstDay, data.models, data.projects], ['2026-11-02', ['claude-sonnet-5-5', 'claude-haiku-5-5'], ['C:/work/alpha', 'C:/work/beta', 'C:/work/alpha/apps/web']]);
+  const { day, model, project, conversation, main, ended, input, read, write, output, calls, seconds, resolved, failed } = data.requests;
+  assert.deepEqual({ day, model, project, conversation, main, ended, input, read, write, output, calls, seconds, resolved, failed }, {
+    day: [0, 0, 0, 0, 1, 1, 1, 1, 1], model: [0, 0, 0, 0, 0, 0, 1, 0, 0], project: [0, 0, 0, 0, 1, 1, 1, 1, 2], conversation: [0, 0, 0, 1, 2, 2, 2, 2, 3],
+    main: [1, 1, 1, 1, 1, 1, 0, 1, 1], ended: [0, 0, 1, 1, 0, 0, 1, 1, 1], input: Array(9).fill(10), read: [1000, 2000, 3000, 400, 2100, 3100, 600, 4100, 900],
+    write: Array(9).fill(90), output: [100, 200, 300, 50, 200, 400, 80, 600, 70], calls: [2, 1, 0, 0, 1, 1, 0, 0, 1], seconds: [2, 4, 6, 1, 4, 8, 2, 12, 3],
+    resolved: [2, 1, 0, 0, 1, 1, 0, 0, 1], failed: [1, 0, 0, 0, 0, 0, 0, 0, 1] });
+  assert.deepEqual(data.compactions, [{ day: 0, conversation: 0, before: 3000, after: 300 }, { day: 1, conversation: 2, before: 2000, after: 200 }, { day: 1, conversation: 2, before: 4000, after: 400 }]);
+  assert.deepEqual(data.versions, [{ version: '2.1.0', day: 0 }]);
+  // Whose change each one is, and a name as a person would say it.
+  assert.deepEqual(data.changes.filter((entry: any) => entry.day === 1).map((entry: any) => `${entry.side}: ${entry.kind} ${entry.name} ${entry.change}`).sort(), [
+    'choice: model claude-haiku-5-5 first seen',
+    'choice: request setting effort, claude-haiku-5-5: high first sent',
+    'claude: built-in tool Bash changed',
+    'claude: request setting max_tokens, claude-haiku-5-5: 64000 first sent',
+    'claude: request setting thinking, claude-haiku-5-5: adaptive first sent',
+    'claude: system prompt Opening (general-purpose subagent) added',
+    'setup: MCP tool search (files) added',
+    'setup: instruction file work/beta/CLAUDE.md added',
+    'setup: instruction file work/beta/more.md added',
+    'setup: skill three added']);
+  for (const kept of ['alpha-one', 'beta-one', 'message-', 'request-', 'call-', 'synthetic agent', 'Runs a command', 'Rules one', 'more rules', 'How to search']) assert.ok(!json.includes(kept), `the page holds "${kept}"`);
+
+  // The script inside is one module that fetches nothing.
+  const script = join(work.root, 'page.mjs');
+  writeFileSync(script, /<script type="module">([\s\S]+)<\/script>/.exec(html)![1]!);
+  const parsed = spawnSync(process.execPath, ['--check', script], { encoding: 'utf8' });
+  assert.equal(parsed.status, 0, parsed.stderr);
+  assert.match(html, /default-src 'none'/);
+
+  // Every figure of the page, worked out by its own code, is the one the command gives for the same filters.
+  // @ts-expect-error plain JavaScript, shared with the page
+  const { filtered, gather, measures } = await import('../page/figures.mjs');
+  for (const filters of [{}, { project: 'C:/work/alpha' }, { project: 'C:/work' }, { model: 'claude-sonnet-5-5', project: 'C:/work/beta' }] as { model?: string; project?: string }[]) {
+    const named = Object.entries(filters).flatMap(([name, value]) => [`--${name}`, value]);
+    const command = work.json(['compare', '2026-11-02', '2026-11-03', ...named, '--no-scan']);
+    const days = filtered(data, filters), earlier = gather(data, days, 0, 0), recent = gather(data, days, 1, 1);
+    for (const item of measures) {
+      const wanted = command.measures.find((measure: any) => measure.measure === item.compare);
+      assert.deepEqual([item.value(earlier), item.value(recent)], [wanted.earlier, wanted.recent], `${item.compare} ${JSON.stringify(filters)}`);
+    }
+  }
+  // A folder is named by its path, with either slash, or by its name, and holds what is beneath it.
+  const inProject = (name: string) => { const { earlier, recent } = work.json(['compare', '2026-11-02', '2026-11-03', '--project', name, '--no-scan']); return [earlier.requests, recent.requests]; };
+  assert.deepEqual(['C:\\work\\alpha', 'alpha', 'web', 'C:/work'].map(inProject), [[4, 1], [4, 1], [0, 1], [4, 5]]);
+  assert.equal(work.run(['compare', '2026-11-02', '2026-11-03', '--project', 'C:/work/alp', '--no-scan']).status, 1);
 });
 
 test('the launchers start the command, and say so when Node.js is missing', { skip: process.platform !== 'win32' && 'the launchers are tried on Windows' }, t => {

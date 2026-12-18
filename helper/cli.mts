@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { setArchive } from './archive.mts';
 import { collect, waitingLogs } from './collect.mts';
 import { around, compare, compareText, period, type Filters } from './compare.mts';
 import { databasePath, openLedger } from './ledger.mts';
+import { openPage, pageData, pageHtml, writePage } from './page.mts';
 import {
   changes, changesSummary, changesSummaryText, changesText, describeViews, request, requestText, select, shapeDiff,
   shapeDiffText, tableText, withViews,
@@ -24,21 +25,24 @@ const usage = `cc-insights: what Claude Code sent and got back, from its own log
   compare <earlier> <recent> [--model <m>] [--effort <e>] [--project <p>] [--scope main|subagent]
   compare --around <date> [--days 7] [the same filters]
                                             two periods on a fixed set of measures, with medians and counts;
-                                            a period is a day or first..last: 2026-12-01..2026-12-07
+                                            a period is a day or first..last: 2026-12-01..2026-12-07;
+                                            a project is a folder, by path or name, with everything beneath it
   shape-diff <hash> <hash> [--no-wording]   two request shapes: added, removed, resized, and the changed lines
   request <id>                              one request: settings, shape, tool calls, the requests around it
   sql "<select>" [--limit <rows>]           one read-only query against the views
   sql --file <path> | sql -                 the same, read from a file or from standard input: use one of these in
                                             PowerShell when the query holds % or double quotes, which cmd changes
   views                                     the views and their columns
+  page [--open] [--out <file>]              build the overview page, one private HTML file in the data folder;
+                                            --open shows it in the browser
   archive on|off|images keep|images leave-out
                                             whether copies of the logs are kept, with or without embedded files
 
 Dates are days in this computer's time (2026-12-01). The logs are read first when the last pass is more than
 ten minutes old; --no-scan skips that.`;
 
-const valued = ['--since', '--until', '--kind', '--limit', '--file', '--model', '--effort', '--project', '--scope', '--around', '--days'];
-const verbs = ['status', 'scan', 'changes', 'compare', 'shape-diff', 'request', 'sql', 'views', 'archive'];
+const valued = ['--since', '--until', '--kind', '--limit', '--file', '--model', '--effort', '--project', '--scope', '--around', '--days', '--out'];
+const verbs = ['status', 'scan', 'changes', 'compare', 'shape-diff', 'request', 'sql', 'views', 'page', 'archive'];
 
 function parse(args: readonly string[]) {
   const words: string[] = [], flags = new Set<string>(), values = new Map<string, string[]>();
@@ -132,6 +136,11 @@ async function main([verb, ...rest]: string[]) {
       if (words.length !== 1) throw new Error('request takes one id: the id column of the requests view.');
       const result = request(db, words[0]!);
       print(result, () => requestText(result));
+    } else if (verb === 'page') {
+      const page = writePage(pageHtml(pageData(db, path, folder)), resolve(one('--out') ?? join(folder, 'pages', 'overview.html')));
+      const result = flags.has('--open') ? { ...page, opened: await openPage(page.path) } : page;
+      print(result, () => `The page is at ${page.path} (${(page.bytes / 1e6).toFixed(1)} MB).` +
+        (!('opened' in result) ? '' : result.opened ? ' It was handed to the browser.' : ' Nothing here could open it: open the file in a browser by hand.'));
     } else if (verb === 'sql') {
       // A statement can also come from a file or from standard input ("-"), because the Windows launcher for
       // PowerShell hands arguments through cmd, which fills in %NAME% and drops double quotes.

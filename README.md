@@ -34,10 +34,11 @@ The command also runs by hand: `bin/cc-insights` in the plugin's folder (`bin\cc
 | `status` | What the answers rest on: the period covered, logs read, the archive, the last pass, and anything that needs attention |
 | `scan [--all]` | Read the logs now |
 | `changes [--since <date>] [--until <date>] [--kind <kind>] [--summary]` | What changed, in order; `--summary` counts per day |
-| `compare <earlier> <recent>` or `compare --around <date> [--days 7]` | Two periods on a fixed set of measures, each with mean, median and the number of requests or conversations behind it. Filters: `--model`, `--effort`, `--project`, `--scope main\|subagent` |
+| `compare <earlier> <recent>` or `compare --around <date> [--days 7]` | Two periods on a fixed set of measures, each with mean, median and the number of requests or conversations behind it. Filters: `--model`, `--effort`, `--project`, `--scope main\|subagent`. A project is a folder, by path or by name, with everything beneath it |
 | `shape-diff <hash> <hash>` | Two request shapes: what was added, removed and resized, and the changed lines |
 | `request <id>` | One request with its settings, shape, tool calls and the requests around it |
 | `sql "<select>"` | One read-only query against the views; `views` lists them |
+| `page [--open] [--out <file>]` | Build the overview page, described below; `--open` shows it in the browser |
 | `archive on\|off\|images keep\|images leave-out` | Whether copies of the logs are kept, with or without embedded files |
 
 A period is a day or a first and a last day: `2026-12-01..2026-12-07`. Days follow your computer's time zone.
@@ -49,6 +50,24 @@ Three things to know:
 - A question has the logs read first when the last pass is more than ten minutes old. `--no-scan` skips that.
 - The command needs Node.js 24 or later on the path, like the rest of the plugin, and says so when it is missing or older.
 - In PowerShell the command is started through `cmd`, which fills in `%NAME%` and drops double quotes inside an argument. Give such a query with `sql --file <path>` or pipe it to `sql -`. Bash passes arguments as written.
+
+## See it on a page
+
+From 0.12.0 the same figures can be looked at instead of asked for. Say "show me the Claude Code overview", or start the skill by name with `/cc-insights:overview`: it builds a page and opens it in your browser.
+
+Choose a period at the top, the last 7, 14 or 30 days or the time since an update of Claude Code, and what to compare it with. Filters narrow both periods to one model or one project. Below them:
+
+- **Day by day** sets each measure over time under the days on which Claude Code or your setup changed. Point at a day, tap it, or use the arrow keys, to read its figures.
+- **Changes in the recent period** lists what changed each day, with Claude Code's own changes apart from those of your setup. Open a day to see each one.
+- **Largest shifts** ranks the measures by how far they moved, with what each rests on.
+- **What a conversation starts with** compares the sizes of the system prompt, tool definitions, instruction files, skill list and MCP server instructions.
+- **Coverage** says what the page rests on.
+
+When the kind of work differed between the periods, by model, effort or project, the page says so under the two periods: part of a shift can be that.
+
+**The page is private.** It is one file, `pages/overview.html` in the data folder, and it needs no server and no connection. It holds numbers for each request and the names of your projects, tools, skills and instruction files, and no text from your conversations. It does not follow new requests by itself: build it again for that.
+
+Upgrading from 0.11.0 needs no action. One command answers differently: `compare --project` now counts sessions that worked from a folder beneath the project, which it used to leave out.
 
 ## Use the pane
 

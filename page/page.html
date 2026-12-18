@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Claude Code: what changed</title>
+<style><!--style--></style>
+</head>
+<body>
+<main>
+  <header class="page-header">
+    <h1>What changed in Claude Code</h1>
+    <p class="built" id="built"></p>
+  </header>
+  <ul class="problems" id="problems" hidden></ul>
+  <form class="toolbar" id="toolbar">
+    <div class="periods">
+      <select id="period" aria-label="Period"></select>
+      <span class="versus">compared with <select id="against" aria-label="Compared with"></select></span>
+    </div>
+    <div class="filters">
+      <select id="model" aria-label="Model"></select>
+      <select id="project" aria-label="Project"></select>
+    </div>
+  </form>
+  <section class="periods-summary" id="summary" aria-label="The two periods"></section>
+  <section aria-labelledby="days-title">
+    <h2 id="days-title">Day by day</h2>
+    <div class="days" id="days" tabindex="0" role="group" aria-label="Day by day. Use the left and right arrow keys to read a day."></div>
+    <p class="sr-only" id="spoken" aria-live="polite"></p>
+  </section>
+  <section aria-labelledby="changes-title">
+    <h2 id="changes-title">Changes in the recent period</h2>
+    <div class="changes" id="changes"></div>
+  </section>
+  <section aria-labelledby="shifts-title">
+    <h2 id="shifts-title">Largest shifts</h2>
+    <div class="shifts" id="shifts"></div>
+  </section>
+  <section aria-labelledby="start-title">
+    <h2 id="start-title">What a conversation starts with</h2>
+    <div class="start" id="start"></div>
+  </section>
+  <section aria-labelledby="coverage-title">
+    <h2 id="coverage-title">Coverage</h2>
+    <dl class="coverage" id="coverage"></dl>
+  </section>
+</main>
+<div class="tip" id="tip" hidden></div>
+<noscript>This page needs JavaScript to draw its figures.</noscript>
+<script type="text/plain" id="data"><!--data--></script>
+<script type="module"><!--script--></script>
+</body>
+</html>
