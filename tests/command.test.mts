@@ -365,7 +365,7 @@ test('a report takes its figures from the queries it names, and keeps them when 
 
   // How to write one is printed by the command, and the example in it is in the form the command takes: only its
   // dates lie outside this ledger.
-  const guide = work.run(['report', '--help']).stdout, example = JSON.parse(/```json\n([\s\S]+?)```/.exec(guide)![1]!);
+  const guide = work.run(['report', '--help']).stdout, example = JSON.parse(/```json\r?\n([\s\S]+?)```/.exec(guide)![1]!);
   assert.match(report(example).stderr, /^finding 1\.compare: No request in either period matches/);
 
   // A slip is named where it is.
