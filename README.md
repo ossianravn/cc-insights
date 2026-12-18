@@ -48,6 +48,25 @@ Run the `node helper/main.mts` commands in this README from the checkout or the 
 
 On Windows, the database defaults to `%LOCALAPPDATA%/cc-insights/insights.sqlite`. Set `CC_INSIGHTS_DATA_DIR` to an absolute directory to override the default. The ledger stores usage counts, timestamps, model and configuration metadata, stable tool names and IDs, and the length in characters of each tool call and result. It omits prompt text, response text, tool arguments and tool results. When you open a request with a failed call, Explore reads that call's error from its local transcript and shows it. The error can quote a command or a file. It is read again each time and never stored in the ledger, the page cache or a saved investigation.
 
+## The log archive
+
+From 0.9.0, Insights also keeps a compressed copy of every Claude Code log file in the `archive` folder beside the database, and keeps it after Claude Code deletes the original. **The copies hold everything the logs hold: your prompts, Claude's answers and tool results, including pasted images.** They stay on your computer. The database above still stores none of that text.
+
+The archive exists because the log format is internal to Claude Code and changes between versions. With the copies, a later version of Insights can read records from old logs that this version does not understand yet, and the database can be built again from scratch.
+
+- A hook starts one pass in the background when a session starts. It indexes what the logs gained and copies the logs that changed. A pass with nothing new takes under a second. The first pass after upgrading copies all existing logs, about ten seconds per gigabyte, for at most a minute per session start.
+- Expect the archive to take roughly a quarter of the logs' size.
+- `node helper/main.mts archive` shows how much is stored and what the last pass did.
+- `node helper/main.mts archive off` stops the copying, and `archive on` resumes it. Turning it off keeps the copies already made; delete the `archive` folder to remove them.
+- `node helper/main.mts collect` runs a pass by hand, and `collect --all` works until nothing is left.
+- `node helper/main.mts rebuild <new-sqlite-file>` builds a new database from the archive alone. It does not touch the one in use.
+
+The hook starts `node` from the path of the Claude Code process; `CC_INSIGHTS_NODE` applies to the pane only. Where `node` is missing the hook fails without a message and nothing is archived, which `archive` shows as no last pass.
+
+The archive covers the `.jsonl` logs. Files Claude Code stores beside them, such as large tool outputs, are not copied. Uninstalling the plugin removes neither the database nor the archive; delete the data folder to remove both.
+
+Upgrading from 0.8.x needs no action: the pane works as before, and the archive fills from the next session start.
+
 ## Add exact reasoning counts
 
 Run `node helper/main.mts enrich-reasoning <session-id> <transcript.jsonl> [subagent-transcript.jsonl ...]` with the paths for a recorded session. The helper adds counts when the transcript proves a unique tool-ID match in the same conversation and agent loop and agrees with the recorded final usage. Unmatched counts remain unknown. Repeating the command with the same files leaves the totals unchanged.

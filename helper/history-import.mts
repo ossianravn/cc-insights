@@ -46,9 +46,9 @@ function sameCursor(a: Cursor | null, b: Cursor): boolean {
     a.checkpoint === b.checkpoint && a.parserVersion === b.parserVersion && a.status === b.status;
 }
 
-function beginFile(db: DatabaseSync, path: string, fd: number, snapshot: Snapshot): Cursor | null {
+function beginFile(db: DatabaseSync, path: string, fd: number, snapshot: Snapshot, source: string): Cursor | null {
   return transaction(db, () => {
-    if (!fileUnchanged(path, snapshot)) return null;
+    if (!fileUnchanged(source, snapshot)) return null;
     const stored = cursorFor(db, path);
     if (stored?.identity === snapshot.identity && stored.size > snapshot.size &&
         openedSnapshot(fd).size >= stored.size) return stored;
@@ -80,11 +80,14 @@ function markChanged(db: DatabaseSync, path: string, cursor: Cursor) {
   });
 }
 
-export function importFile(db: DatabaseSync, path: string, write: ReturnType<typeof historyWriter>, deadline = Infinity) {
-  const fd = openSync(path, 'r');
+// `source` is the file to read when it is not the log itself: a copy unpacked from the archive,
+// recorded under `path`, the place the log had.
+export function importFile(db: DatabaseSync, path: string, write: ReturnType<typeof historyWriter>, deadline = Infinity,
+    source = path) {
+  const fd = openSync(source, 'r');
   try {
     const snapshot = openedSnapshot(fd);
-    let cursor = beginFile(db, path, fd, snapshot);
+    let cursor = beginFile(db, path, fd, snapshot, source);
     let advanced = 0;
     let finalized = 0;
     let invalid = 0;
@@ -97,7 +100,7 @@ export function importFile(db: DatabaseSync, path: string, write: ReturnType<typ
 
       const batch = readBatch(fd, cursor.offset, snapshot.size);
       const boundary = checkpoint(fd, batch.offset);
-      if (!fileUnchanged(path, snapshot) || checkpoint(fd, cursor.offset) !== cursor.checkpoint) {
+      if (!fileUnchanged(source, snapshot) || checkpoint(fd, cursor.offset) !== cursor.checkpoint) {
         markChanged(db, path, cursor);
         return { advanced, finalized, invalid, status: 'changed' };
       }
@@ -115,7 +118,7 @@ export function importFile(db: DatabaseSync, path: string, write: ReturnType<typ
         return responses;
       });
       if (committed === null) {
-        cursor = beginFile(db, path, fd, snapshot);
+        cursor = beginFile(db, path, fd, snapshot, source);
         continue;
       }
       advanced += batch.offset - cursor.offset;

@@ -1,1 +1,18 @@
-{ "modules": ["./register.tsx"] }
+{
+  "modules": ["./register.tsx"],
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/helper/main.mts", "collect", "--quiet"],
+            "async": true,
+            "timeout": 120
+          }
+        ]
+      }
+    ]
+  }
+}

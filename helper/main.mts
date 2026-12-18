@@ -9,7 +9,9 @@ import { dirname, join, resolve } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
 import { parseComparisonDefinition } from '../core/comparisons.ts';
 import { parseViewQuery } from '../core/views.ts';
+import { archiveFolder, archiveStatus, rebuildLedger, setArchive } from './archive.mts';
 import { capture, captureStatus } from './capture.mts';
+import { collect } from './collect.mts';
 import { changes } from './changes.mts';
 import { comparison, exportComparison, replayComparison, saveComparison } from './comparison.mts';
 import { claudeProjectsPath, importHistory, importStatus } from './history-import.mts';
@@ -64,7 +66,7 @@ const ledgerOperations = new Set([
   'explore',
   'append', 'report', 'enrich-reasoning', 'enrich-session', 'view', 'export', 'export-csv', 'import', 'import-status', 'changes', 'request',
   'compare', 'save-comparison', 'export-comparison', 'export-selection', 'list-comparisons',
-  'capture', 'capture-status', 'scan', 'tick', 'history', 'export-history',
+  'capture', 'capture-status', 'scan', 'tick', 'history', 'export-history', 'collect', 'archive',
 ]);
 
 async function main([operation, operand, ...args]: string[]) {
@@ -87,8 +89,17 @@ async function main([operation, operand, ...args]: string[]) {
     process.stdout.write(JSON.stringify(await backupLedger(path, operand), null, 2) + '\n');
     return;
   }
+  if (operation === 'rebuild') {
+    if (!operand || args.length) throw new Error('Usage: node helper/main.mts rebuild <new-sqlite-file>');
+    writeJson(await rebuildLedger(archiveFolder(dirname(path)), resolve(operand)));
+    return;
+  }
+  if (operation === 'archive' && (operand === 'on' || operand === 'off')) {
+    writeJson(setArchive(dirname(path), operand === 'on'));
+    return;
+  }
   if (!operation || !ledgerOperations.has(operation)) {
-    throw new Error('Usage: node helper/main.mts ' + [...ledgerOperations, 'replay-comparison', 'backup'].join('|'));
+    throw new Error('Usage: node helper/main.mts ' + [...ledgerOperations, 'replay-comparison', 'backup', 'rebuild'].join('|'));
   }
   const importPaths = operation === 'import' ? importInputs(operand, args) : [];
   const db = openLedger(path);
@@ -107,6 +118,15 @@ async function main([operation, operand, ...args]: string[]) {
         writeFileSync(destination,JSON.stringify(result),{flag:'wx'});
         writeJson({path:destination,requests:result.selected});
       }
+    } else if (operation === 'collect') {
+      // `--all` works until nothing is left; otherwise a pass stops after a minute and the next one goes on.
+      const flags = [operand, ...args];
+      const result = await collect(db, dirname(path), flags.includes('--all') ? Infinity : 60_000);
+      // A session-start hook's output would be added to the conversation, so the hook asks for none.
+      if (!flags.includes('--quiet')) writeJson(result);
+    } else if (operation === 'archive') {
+      if (operand && operand !== 'status') throw new Error('Usage: node helper/main.mts archive [status|on|off]');
+      writeJson(archiveStatus(db, dirname(path)));
     } else if (operation === 'tick') {
       writeJson(scan(db,args.slice(1),operand==='now',430,args[0]));
     } else if (operation === 'scan') {
@@ -206,6 +226,8 @@ try {
   // writer skips its slice; the next tick continues where the queue left off. `busy` keeps
   // sessions still running an older pane retrying soon instead of reporting a failure.
   if (process.argv[2] === 'tick' && locked(error)) writeJson({ steps: 0, busy: true, locked: true });
+  // Started by a hook: a pass that fails must not disturb the session. The next pass goes on from here.
+  else if (process.argv[2] === 'collect' && process.argv.includes('--quiet')) process.exitCode = 0;
   else {
     process.stderr.write(error instanceof Error ? error.message + '\n' : 'Insights helper failed.\n');
     process.exitCode = 1;
