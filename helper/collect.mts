@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { delimiter } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { archiveEnabled, archiveFolder, archivePass, logsUnder, type Log } from './archive.mts';
+import { archiveEnabled, archiveFolder, archivePass, imagesKept, logsUnder, type Log } from './archive.mts';
 import { claudeProjectsPath, importHistory, requireLocalSource } from './history-import.mts';
 import { transcriptParserVersion } from './history-parser.mts';
 import { transaction } from './ledger.mts';
@@ -72,7 +72,8 @@ export async function collect(db: DatabaseSync, dataFolder: string, budget = 60_
     renew();
     const archiving = Date.now();
     const archive = archiveEnabled(dataFolder)
-      ? { ...await archivePass(db, archiveFolder(dataFolder), sources, { deadline: started + budget, renew }), ms: Date.now() - archiving }
+      ? { ...await archivePass(db, archiveFolder(dataFolder), sources, { deadline: started + budget, renew, images: imagesKept(dataFolder) }),
+        ms: Date.now() - archiving }
       : null;
     result = { index, archive };
   } catch (error) {

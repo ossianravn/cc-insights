@@ -95,7 +95,12 @@ async function main([operation, operand, ...args]: string[]) {
     return;
   }
   if (operation === 'archive' && (operand === 'on' || operand === 'off')) {
-    writeJson(setArchive(dirname(path), operand === 'on'));
+    writeJson(setArchive(dirname(path), { archive: operand === 'on' }));
+    return;
+  }
+  if (operation === 'archive' && operand === 'images') {
+    if (args[0] !== 'keep' && args[0] !== 'leave-out') throw new Error('Usage: node helper/main.mts archive images keep|leave-out');
+    writeJson(setArchive(dirname(path), { images: args[0] }));
     return;
   }
   if (!operation || !ledgerOperations.has(operation)) {
@@ -125,7 +130,7 @@ async function main([operation, operand, ...args]: string[]) {
       // A session-start hook's output would be added to the conversation, so the hook asks for none.
       if (!flags.includes('--quiet')) writeJson(result);
     } else if (operation === 'archive') {
-      if (operand && operand !== 'status') throw new Error('Usage: node helper/main.mts archive [status|on|off]');
+      if (operand && operand !== 'status') throw new Error('Usage: node helper/main.mts archive [status|on|off|images keep|images leave-out]');
       writeJson(archiveStatus(db, dirname(path)));
     } else if (operation === 'tick') {
       writeJson(scan(db,args.slice(1),operand==='now',430,args[0]));

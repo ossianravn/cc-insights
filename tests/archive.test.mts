@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -31,7 +32,7 @@ function workspace(t: TestContext) {
   writeFileSync(main, assistant('one', 'main', 100) + assistant('two', 'main', 50));
   writeFileSync(agent, assistant('three', 'main', 25, 'one'));
   const environment = (folder: string) => ({ ...process.env, CC_INSIGHTS_DATA_DIR: folder,
-    CLAUDE_CONFIG_DIR: join(root, 'claude'), CC_INSIGHTS_ROOTS: '', CC_INSIGHTS_ARCHIVE: '' });
+    CLAUDE_CONFIG_DIR: join(root, 'claude'), CC_INSIGHTS_ROOTS: '', CC_INSIGHTS_ARCHIVE: '', CC_INSIGHTS_ARCHIVE_IMAGES: '' });
   const run = (args: string[], folder = data) => {
     const result = spawnSync(process.execPath, [helper, ...args], { env: environment(folder), encoding: 'utf8' });
     if (result.error) throw result.error;
@@ -129,13 +130,102 @@ test('the ledger rebuilds from the archive alone, after the logs are gone', t =>
 
 test('with the archive turned off a pass still indexes and stores nothing, and a hook pass prints nothing', t => {
   const work = workspace(t);
-  assert.deepEqual(work.json(['archive', 'off']), { archive: false });
+  assert.deepEqual(work.json(['archive', 'off']), { archive: false, images: 'leave-out' });
   const off = work.json(['collect']);
   assert.equal(off.archive, null);
   assert.equal(work.json(['report']).totals.requests, 3);
   assert.equal(existsSync(join(work.data, 'archive')), false);
-  assert.deepEqual(work.json(['archive', 'on']), { archive: true });
+  assert.deepEqual(work.json(['archive', 'on']), { archive: true, images: 'leave-out' });
   const quiet = work.run(['collect', '--quiet']);
   assert.deepEqual([quiet.status, quiet.stdout, quiet.stderr], [0, '', '']);
   assert.equal(work.json(['archive']).copies, 2);
+});
+
+// What Claude Code writes when an image is pasted and when a tool reads one, with the things that must stay:
+// a thinking signature, a short value, and a long value that only looks like a key inside a text.
+// Like a real image, the bytes do not compress.
+const noise = (seed: string, blocks: number) =>
+  Buffer.concat(Array.from({ length: blocks }, (_, index) => createHash('sha256').update(seed + index).digest())).toString('base64');
+const picture = noise('picture', 100);
+const page = noise('page', 150);
+const signature = Buffer.from('a synthetic signature, '.repeat(100)).toString('base64');
+const pasted = JSON.stringify({
+  type: 'user', sessionId: 'main', uuid: 'row-pasted', timestamp: '2026-12-18T12:00:01Z',
+  message: { role: 'user', content: [
+    { type: 'text', text: `é quoted "data":"${picture}" stays, it is text` },
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: picture } },
+    { type: 'tool_result', tool_use_id: 'toolu_one', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: page } }] },
+    { type: 'image', source: { type: 'base64', media_type: 'image/gif', data: 'R0lGODlhAQABAAAAACw=' } },
+  ] },
+  toolUseResult: { type: 'image', file: { base64: page, type: 'image/png', originalSize: 5400 } },
+}) + '\n';
+const thought = JSON.stringify({
+  type: 'assistant', sessionId: 'main', requestId: 'provider-thought', uuid: 'row-thought', timestamp: '2026-12-18T12:00:02Z',
+  version: '2.1.348', entrypoint: 'sdk-cli', cwd: 'fixture-project', effort: 'high',
+  message: { id: 'thought', model: 'claude-sonnet-5-5', stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '', signature }],
+    usage: { input_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 5, output_tokens: 9 } },
+}) + '\n';
+const marker = (value: string) => `cc-insights:left-out:base64:${value.length}:sha256:${createHash('sha256').update(value).digest('hex')}`;
+
+test('a copy leaves out embedded files, each replaced by its length and hash, and nothing else changes', t => {
+  const work = workspace(t);
+  appendFileSync(work.main, pasted + thought);
+  const first = work.json(['collect']);
+  assert.deepEqual([first.archive.new, first.archive.failed], [2, 0]);
+  const expected = JSON.parse(pasted);
+  expected.message.content[1].source.data = marker(picture);
+  expected.message.content[2].content[0].source.data = marker(page);
+  expected.toolUseResult.file.base64 = marker(page);
+  const copy = () => work.copies().filter(copy => copy.path === work.main).at(-1)!.text;
+  const original = readFileSync(work.main, 'utf8');
+  // Everything outside the three values comes back byte for byte.
+  assert.equal(copy(), original.replace(pasted, JSON.stringify(expected) + '\n'));
+  const status = work.json(['archive']);
+  assert.deepEqual([status.images, status.leftOutBytes, status.completeCopies], ['leave-out', picture.length + 2 * page.length, 0]);
+  assert.equal(work.json(['report']).totals.requests, 4);
+
+  // The copy is still known as the same log when the log grows, although it no longer holds the same bytes.
+  appendFileSync(work.main, assistant('four', 'main', 10) + pasted);
+  const grown = work.json(['collect']);
+  assert.deepEqual([grown.archive.grown, grown.archive.rewritten, grown.archive.unchanged], [1, 0, 1]);
+  assert.equal(copy().split(marker(picture)).length - 1, 2);
+
+  // Asked to keep them, the copies are made again from the logs, complete.
+  assert.deepEqual(work.json(['archive', 'images', 'keep']), { archive: true, images: 'keep' });
+  const kept = work.json(['collect']);
+  assert.deepEqual([kept.archive.recopied, kept.archive.unchanged, kept.archive.converted], [2, 0, 0]);
+  assert.equal(copy(), readFileSync(work.main, 'utf8'));
+  assert.equal(work.json(['archive']).completeCopies, 2);
+  assert.equal(work.json(['collect']).archive.unchanged, 2);
+});
+
+test('complete copies of logs that are gone are rewritten without their embedded files, and still rebuild the ledger', t => {
+  const work = workspace(t);
+  appendFileSync(work.main, pasted + thought);
+  work.json(['archive', 'images', 'keep']);
+  work.json(['collect']);
+  writeFileSync(work.main, pasted + assistant('five', 'main', 7));
+  work.json(['collect']);
+  const totals = work.json(['report']).totals;
+  const before = work.json(['archive']);
+  assert.deepEqual([before.copies, before.completeCopies], [3, 3]);
+  rmSync(work.projects, { recursive: true });
+
+  work.json(['archive', 'images', 'leave-out']);
+  const pass = work.json(['collect']);
+  assert.deepEqual([pass.archive.converted, pass.archive.failed, pass.archive.logs], [3, 0, 0]);
+  assert.ok(pass.archive.freedBytes > 0);
+  const after = work.json(['archive']);
+  assert.deepEqual([after.copies, after.completeCopies, after.rawBytes], [3, 0, before.rawBytes]);
+  assert.ok(after.storedBytes < before.storedBytes);
+  for (const copy of work.copies().filter(copy => copy.path === work.main)) {
+    assert.ok(!copy.text.includes(`"data":"${picture}"}`) && copy.text.includes(marker(picture)));
+    assert.ok(copy.text.includes(`é quoted \\"data\\":\\"${picture}\\" stays`));
+  }
+  assert.equal(work.json(['collect']).archive.converted, 0);
+
+  const rebuilt = join(work.root, 'rebuilt');
+  mkdirSync(rebuilt);
+  work.json(['rebuild', join(rebuilt, 'insights.sqlite')]);
+  assert.deepEqual(work.json(['report'], rebuilt).totals, totals);
 });
