@@ -1,6 +1,6 @@
 {
   "name": "cc-insights",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "description": "Local request-level token accounting for Claude Code.",
   "author": { "name": "Ossian Ravn" }
 }

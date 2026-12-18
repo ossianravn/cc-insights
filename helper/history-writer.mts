@@ -2,6 +2,7 @@ import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 import type { TokenUsage } from '../core/observations.ts';
 import { verifiedTranscriptEffort, type HistoryRecord, type HistoryResponse } from './history-parser.mts';
 import { parseTokenUsage } from './protocol.mts';
+import { sentWriter } from './sent.mts';
 import { metadataText } from './transcript-schema.mts';
 
 type StoredResponse = Record<string, SQLOutputValue>;
@@ -125,7 +126,12 @@ export function historyWriter(db: DatabaseSync) {
   const fragment = db.prepare(`INSERT INTO proposal_fragments VALUES(?,?,?,0)
     ON CONFLICT(response_id,record_key) DO UPDATE SET conflict=max(conflict,signature<>excluded.signature)
     RETURNING conflict`);
+  const sent = sentWriter(db);
   return (record: HistoryRecord, path: string) => {
+    if (record.kind !== 'tools' && record.kind !== 'response') {
+      sent.record(record, path);
+      return 0;
+    }
     if (record.kind === 'tools') {
       ensureSession.run(record.sessionId, null);
       for (const tool of record.results) {
@@ -189,6 +195,7 @@ export function historyWriter(db: DatabaseSync) {
     }
     if (record.textSize && record.sourceRecordId) addText.run(saved.id, record.sourceRecordId, record.textSize);
     coverage.run(saved.id,+complete,record.entrypoint);
+    if (record.details) sent.details(record.messageId, record.details);
     return existingStop === null && stop !== null ? 1 : 0;
   };
 }

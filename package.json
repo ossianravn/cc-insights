@@ -1,6 +1,6 @@
 {
   "name": "cc-insights",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "private": true,
   "type": "module",
   "engines": { "node": ">=24" },
@@ -8,13 +8,13 @@
     ".claude-plugin/marketplace.json",
     ".claude-plugin/plugin.json",
     "core/",
-    "db/migrations/",
+    "db/",
     "docs/",
     "helper/",
     "hooks/"
   ],
   "scripts": {
-    "test": "node --test tests/explore.test.mts tests/capture.test.mts tests/history.test.mts tests/overview.test.mts tests/ledger.test.mts tests/phase-e.test.mts tests/reasoning.test.mts tests/views.test.mts tests/archive.test.mts",
+    "test": "node --test tests/explore.test.mts tests/capture.test.mts tests/history.test.mts tests/overview.test.mts tests/ledger.test.mts tests/phase-e.test.mts tests/reasoning.test.mts tests/views.test.mts tests/archive.test.mts tests/sent.test.mts",
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {

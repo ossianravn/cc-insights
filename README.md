@@ -68,6 +68,27 @@ The archive covers the `.jsonl` logs. Files Claude Code stores beside them, such
 
 Upgrading from 0.8.x needs no action: the pane works as before, and the archive fills from the next session start. Upgrading from 0.9.0, which kept the embedded files, needs none either: the next passes rewrite its copies without them. Run `archive images keep` before the next session starts if you want them kept.
 
+## What was sent with each request
+
+From 0.10.0, the database also records what Claude Code sent with each request, for the requests whose logs hold it (Claude Code writes these records since October 2026):
+
+- **Request settings:** model, effort, maximum output, thinking, context management, beta flags and cache marks.
+- **Request shapes:** every combination of system prompt and tool definitions that was sent, with the size of each section of the system prompt and of each tool definition, and where each tool comes from (built in, an MCP server or a plugin).
+- **Setup of a conversation:** instruction files, the skills listed and the MCP servers, each with its size and a hash.
+- Speed, service tier and cache lifetime of each response, compactions, and Claude Code's own cost figure for a session.
+
+The database holds names, sizes, hashes and times: the headings of the system prompt's sections, tool names, the paths of instruction files, skill and server names. It holds none of their wording.
+
+Three commands answer from it. Each prints JSON, or readable lines with `--text`.
+
+- `node helper/cli.mts changes --since 2026-12-01` lists what changed, in order: a new client version, a section of the system prompt or a tool definition that was added, changed or is no longer sent, a new beta flag or setting, a changed instruction file, MCP server or skill. `--until <date>` ends the period and `--kind tool` (repeatable) narrows it.
+- `node helper/cli.mts shape-diff <hash> <hash>` compares two request shapes: what was added, removed and resized, and for each changed part the lines that differ. The wording is read from the log or from its copy in the archive; with neither, the names and sizes remain. `changes --text` prints the two hashes beside each change.
+- `node helper/cli.mts sql "<select>"` runs one read-only query against the views `requests`, `tool_calls`, `conversations`, `days`, `shapes`, `shape_parts`, `setups` and `changes`. `node helper/cli.mts views` lists their columns. The views are the stable way in; the tables behind them can change between versions.
+
+A change is the first time something was sent, so everything in the first days of the records shows as new. A system prompt is followed per kind of request, because the main conversation and each kind of subagent have their own. "No longer sent" is said only of something that used to be sent as a rule and has been absent from at least 100 requests in at least 10 conversations.
+
+Upgrading to 0.10.0 needs no action. The logs are read once more for the new records, about 25 seconds per gigabyte, spread over the passes at the next session starts; `node helper/main.mts collect --all` does it in one go. A log that is already gone is read from its copy in the archive.
+
 ## Add exact reasoning counts
 
 Run `node helper/main.mts enrich-reasoning <session-id> <transcript.jsonl> [subagent-transcript.jsonl ...]` with the paths for a recorded session. The helper adds counts when the transcript proves a unique tool-ID match in the same conversation and agent loop and agrees with the recorded final usage. Unmatched counts remain unknown. Repeating the command with the same files leaves the totals unchanged.

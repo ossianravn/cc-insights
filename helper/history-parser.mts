@@ -1,8 +1,10 @@
 import type { TokenUsage } from '../core/observations.ts';
 import { isObject } from './protocol.mts';
+import { parseSentRecord, responseDetails, type ResponseDetails, type SentRecord } from './sent.mts';
 import { contentSize, metadataText, reportedUsage, transcriptProposals } from './transcript-schema.mts';
 
-export const transcriptParserVersion = 4;
+// 5: the records of what was sent (request settings, request shapes, setup, compaction, cost).
+export const transcriptParserVersion = 5;
 type Scope = 'main' | 'subagent' | 'unknown';
 
 export type HistoryResponse = {
@@ -29,6 +31,7 @@ export type HistoryResponse = {
   // Characters, never the text itself.
   textSize: number;
   proposals: { id: string; name: string | null; size: number }[];
+  details: ResponseDetails | null;
 };
 
 export type HistoryTools = {
@@ -39,7 +42,7 @@ export type HistoryTools = {
   results: { id: string; outcome: 'succeeded' | 'reported_error' | null; size: number }[];
 };
 
-export type HistoryRecord = HistoryResponse | HistoryTools;
+export type HistoryRecord = HistoryResponse | HistoryTools | SentRecord;
 
 function recordedEffort(value: unknown): string | number | null {
   if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return value;
@@ -73,7 +76,7 @@ function response(row: Record<string, unknown>, message: Record<string, unknown>
     requestedModel: metadataText(row.requestedModel), reportedModel,
     effort: recordedEffort(row.effort), observedAt: Number.isSafeInteger(timestamp) && timestamp >= 0 ? timestamp : null,
     stopReason: metadataText(message.stop_reason), ...reportedUsage(message.usage),
-    proposals: tools.proposals, textSize: tools.text, completeTools,
+    proposals: tools.proposals, textSize: tools.text, completeTools, details: responseDetails(row, message.usage),
   };
 }
 
@@ -84,7 +87,8 @@ export function parseHistoryRecord(line: string): HistoryRecord | 'invalid' | nu
   } catch {
     return 'invalid';
   }
-  if (!isObject(row) || !isObject(row.message)) return null;
+  if (!isObject(row)) return null;
+  if (!isObject(row.message)) return parseSentRecord(row);
   const sessionId = metadataText(row.sessionId);
   if (!sessionId) return null;
   if (row.type === 'assistant') return response(row, row.message, sessionId);
