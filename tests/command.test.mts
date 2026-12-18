@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -294,7 +294,6 @@ test('the overview page carries numbers without ids or wording, and its figures 
   assert.match(html, /default-src 'none'/);
 
   // Every figure of the page, worked out by its own code, is the one the command gives for the same filters.
-  // @ts-expect-error plain JavaScript, shared with the page
   const { filtered, gather, measures } = await import('../page/figures.mjs');
   for (const filters of [{}, { project: 'C:/work/alpha' }, { project: 'C:/work' }, { model: 'claude-sonnet-5-5', project: 'C:/work/beta' }] as { model?: string; project?: string }[]) {
     const named = Object.entries(filters).flatMap(([name, value]) => [`--${name}`, value]);
@@ -309,6 +308,109 @@ test('the overview page carries numbers without ids or wording, and its figures 
   const inProject = (name: string) => { const { earlier, recent } = work.json(['compare', '2026-11-02', '2026-11-03', '--project', name, '--no-scan']); return [earlier.requests, recent.requests]; };
   assert.deepEqual(['C:\\work\\alpha', 'alpha', 'web', 'C:/work'].map(inProject), [[4, 1], [4, 1], [0, 1], [4, 5]]);
   assert.equal(work.run(['compare', '2026-11-02', '2026-11-03', '--project', 'C:/work/alp', '--no-scan']).status, 1);
+});
+
+// A client's project, with a plugin and a server named after it.
+const client: Conversation[] = [{ id: 'client-one', day: 3, hour: 14, project: 'C:/clients/Nordlys/web-shop', shape: 'bbbbbbbbbbbbbbbb',
+  files: { 'C:/clients/Nordlys/AGENTS.md': 'Rules for the shop.' }, skills: ['nordlys-kit:check'], servers: { 'plugin:nordlys-kit:orders': 'How to look up orders.' },
+  requests: [{ context: [10, 700, 90], output: 60, seconds: 3, compacted: [5000, 500] }, { context: [10, 800, 90], output: 60, seconds: 3, ends: true }] }];
+const findings = () => ({
+  question: 'Does the context fill up <sooner>?', answer: 'Yes. Compactions happen at about 4,000 tokens, where it was 3,000.',
+  findings: [
+    { claim: 'Compactions come later', basis: 'inferred', text: 'Counted with `compare`.', compare: { earlier: '2026-11-02', recent: '2026-11-03', scope: 'main',
+      measures: ['Context when compacted', 'context tokens', 'failed tool calls'], chart: 'context tokens before an automatic compaction' } },
+    { claim: 'The setup grew', basis: 'recorded', changes: { since: '2026-11-03' } },
+    { claim: 'Requests by day', basis: 'recorded', sql: 'SELECT day AS "Day", count(*) AS "Requests" FROM requests GROUP BY 1' },
+  ] as Record<string, any>[],
+  notShown: ['Whether the answers got better.'],
+});
+
+test('a report takes its figures from the queries it names, and keeps them when it is drawn again', t => {
+  const work = workspace(t, client), file = join(work.root, 'findings.json');
+  const report = (value: object, ...args: string[]) => { writeFileSync(file, JSON.stringify(value)); return work.run(['report', file, ...args]); };
+  const first = report(findings());
+  assert.equal(first.status, 0, first.stderr);
+  const made = JSON.parse(first.stdout), saved = JSON.parse(readFileSync(made.saved, 'utf8')), html = readFileSync(made.page, 'utf8');
+  assert.match(made.page, /[\\/]data[\\/]reports[\\/]\d{4}-\d{2}-\d{2}-does-the-context-fill-up-sooner\.html$/);
+  assert.deepEqual(made.notes, []);
+
+  // The figures are those of compare, the level of each period and every compaction among them.
+  const command = work.json(['compare', '2026-11-02', '2026-11-03', '--scope', 'main', '--no-scan']), [compared, changed, table] = saved.findings;
+  for (const [index, name] of ['context tokens before an automatic compaction', 'context tokens', 'failed tool calls'].entries()) {
+    const row = command.measures.find((item: any) => item.measure === name), shown = compared.compare.rows[index];
+    assert.deepEqual([shown.earlier, shown.recent], [row.earlier, row.recent], name);
+  }
+  assert.deepEqual(compared.chart.points.map((point: any) => [point.day, point.value]), [['2026-11-02', 3000], ['2026-11-03', 2000], ['2026-11-03', 4000], ['2026-11-03', 5000]]);
+  assert.deepEqual([compared.chart.earlier.level, compared.chart.recent.level], [3000, 4000]);
+  assert.equal(compared.command, 'cc-insights compare 2026-11-02 2026-11-03 --scope main');
+  assert.ok(changed.changes.rows.some((row: any) => row.name === 'Bash' && !row.own) && changed.changes.rows.some((row: any) => row.name === 'nordlys-kit (plugin)' || row.kind === 'MCP server'));
+  assert.deepEqual(table.table, { columns: ['Day', 'Requests'], rows: [['2026-11-02', 4], ['2026-11-03', 6]] });
+
+  // The page is drawn without scripts, and what an agent or a log wrote reaches it as text.
+  assert.ok(!/<script/i.test(html) && html.includes('fill up &lt;sooner&gt;?') && html.includes('<code>compare</code>'));
+  assert.match(html, /default-src 'none'/);
+
+  // A number in the words that no figure shows is pointed out; dates, versions and rounded figures are not.
+  const wrong = { ...findings(), answer: 'On 3 November 2026 version 2.1.0 compacted at 7,500 tokens, not 3,000, and 25% of 6 requests failed.' };
+  assert.match(JSON.parse(report(wrong).stdout).notes[0], /^No figure in the report shows these numbers: 7,500 \(answer\); 25% \(answer\)\. /);
+
+  // Drawn again from the saved file after the ledger grew, it says what it said.
+  writeFileSync(join(work.root, 'claude', 'projects', 'fixture', 'later.jsonl'), log({ id: 'later', day: 3, hour: 20, project: 'C:/work/alpha', shape: 'aaaaaaaaaaaaaaaa',
+    requests: [{ context: [10, 9000, 90], output: 100, seconds: 2, ends: true, compacted: [9000, 900] }] }));
+  assert.equal(work.json(['scan', '--all']).index.requests, 1);
+  writeFileSync(join(work.root, 'kept.json'), JSON.stringify(saved));
+  const again = work.json(['report', join(work.root, 'kept.json')]);
+  assert.deepEqual(JSON.parse(readFileSync(again.saved, 'utf8')), saved);
+  assert.equal(readFileSync(again.page, 'utf8'), html);
+
+  // How to write one is printed by the command, and the example in it is in the form the command takes: only its
+  // dates lie outside this ledger.
+  const guide = work.run(['report', '--help']).stdout, example = JSON.parse(/```json\n([\s\S]+?)```/.exec(guide)![1]!);
+  assert.match(report(example).stderr, /^finding 1\.compare: No request in either period matches/);
+
+  // A slip is named where it is.
+  const broken = (change: (value: ReturnType<typeof findings>) => void) => { const value = findings(); change(value); const result = report(value); assert.equal(result.status, 1); return result.stderr; };
+  assert.match(broken(value => { value.findings[0]!.compare.measures = ['context']; }), /finding 1\.compare\.measures: "context" is not a measure\. The measures are: context tokens; /);
+  assert.match(broken(value => { value.findings[1]!.sql = 'SELECT 1'; }), /finding 2 needs one of compare, changes and sql/);
+  assert.match(broken(value => { value.findings[2]!.basis = 'sure'; }), /finding 3\.basis must be "recorded"/);
+  assert.match(broken(value => { value.findings[2]!.note = 'x'; }), /finding 3 has "note", which a report does not know/);
+  assert.match(broken(value => { value.findings[1]!.changes.only = ['nothing']; }), /finding 2\.changes: no recorded change matches/);
+});
+
+test('a report to share holds no name of a project, its plugins or its paths, or is not written', t => {
+  const work = workspace(t, client), file = join(work.root, 'findings.json');
+  const share = (value: object, ...args: string[]) => { writeFileSync(file, JSON.stringify(value)); return work.run(['report', file, '--share', ...args]); };
+  const written = () => readdirSync(join(work.root, 'data', 'reports')).filter(name => name.includes('-share.'));
+
+  // What the agent wrote and what a query returned are searched, in every spelling, and each place is named.
+  const telling = findings();
+  telling.answer = 'Nordlys fills up at C:\\clients\\shop, says someone@example.com.';
+  telling.findings[1]!.text = 'The web shop and the nordlys kit were added.';
+  telling.findings[2]!.sql = 'SELECT DISTINCT project AS "Project" FROM requests';
+  const refused = share(telling);
+  assert.equal(refused.status, 1);
+  for (const place of ['answer: "Nordlys" is a folder of yours', 'answer: "C:\\clients\\shop," is a path', 'answer: "someone@example.com" is an address',
+    'finding 2, text: "nordlys kit" is a', 'finding 3, table: "C:/clients/Nordlys/web-shop" is a path']) assert.ok(refused.stderr.includes(place), `${place}\n${refused.stderr}`);
+  assert.deepEqual(written(), []);
+
+  // The command's own part is made without names: one project, and the setup as counts.
+  const value = findings();
+  value.findings[0]!.compare = { earlier: '2026-11-02', recent: '2026-11-03', project: 'C:/clients', measures: ['context tokens'] };
+  value.findings.push({ claim: 'In Nordlys alone', basis: 'recorded', private: true, sql: 'SELECT project FROM requests LIMIT 1' });
+  const result = share(value);
+  assert.equal(result.status, 0, result.stderr);
+  const { page, shared } = JSON.parse(result.stdout), files = [shared.page, shared.markdown].map((path: string) => readFileSync(path, 'utf8'));
+  for (const text of files) {
+    assert.ok(!/nordlys|web.shop|clients|C:[\\/]|orders/i.test(text), /.{0,60}(nordlys|web.shop|clients|C:[\\/]|orders).{0,60}/i.exec(text)?.[0]);
+    assert.ok(/one project/i.test(text) && /1 MCP server\b/.test(text) && text.includes('Bash'));
+  }
+  assert.ok(files[1]!.includes('| Day | Requests |') && files[1]!.includes('fill up &lt;sooner&gt;?'));
+  assert.ok(readFileSync(page, 'utf8').includes('In Nordlys alone'));
+
+  // A word goes through when it is let through by name.
+  value.answer = 'The nordlys-kit plugin was added.';
+  assert.match(share(value).stderr, /answer: "nordlys-kit" is a plugin of yours|answer: "nordlys-kit" is an MCP server of yours/);
+  assert.equal(share(value, '--allow', 'nordlys-kit').status, 0);
 });
 
 test('the launchers start the command, and say so when Node.js is missing', { skip: process.platform !== 'win32' && 'the launchers are tried on Windows' }, t => {

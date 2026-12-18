@@ -9,7 +9,10 @@ import {
   changes, changesSummary, changesSummaryText, changesText, describeViews, request, requestText, select, shapeDiff,
   shapeDiffText, tableText, withViews,
 } from './query.mts';
-import { status, statusText } from './status.mts';
+import { reportHtml, reportText } from './render.mts';
+import { readReport, reportFiles, reportGuide, unbacked, writeText } from './report.mts';
+import { leaks, leaksText, shared } from './share.mts';
+import { pluginVersion, status, statusText } from './status.mts';
 
 // The `cc-insights` command. The launchers in bin/ start this script; it holds every question that is asked
 // of the ledger. Every verb prints JSON, and lines to read with --text.
@@ -35,14 +38,19 @@ const usage = `cc-insights: what Claude Code sent and got back, from its own log
   views                                     the views and their columns
   page [--open] [--out <file>]              build the overview page, one private HTML file in the data folder;
                                             --open shows it in the browser
+  report <file.json> [--share [--allow <word>]...] [--open]
+                                            save the answer to one question as a page: the file holds the words and
+                                            names the queries, and the figures come from running them; --share also
+                                            writes a page and Markdown without the names of projects and setup
+  report --help                             how to write that file
   archive on|off|images keep|images leave-out
                                             whether copies of the logs are kept, with or without embedded files
 
 Dates are days in this computer's time (2026-12-01). The logs are read first when the last pass is more than
 ten minutes old; --no-scan skips that.`;
 
-const valued = ['--since', '--until', '--kind', '--limit', '--file', '--model', '--effort', '--project', '--scope', '--around', '--days', '--out'];
-const verbs = ['status', 'scan', 'changes', 'compare', 'shape-diff', 'request', 'sql', 'views', 'page', 'archive'];
+const valued = ['--since', '--until', '--kind', '--limit', '--file', '--model', '--effort', '--project', '--scope', '--around', '--days', '--out', '--allow'];
+const verbs = ['status', 'scan', 'changes', 'compare', 'shape-diff', 'request', 'sql', 'views', 'page', 'report', 'archive'];
 
 function parse(args: readonly string[]) {
   const words: string[] = [], flags = new Set<string>(), values = new Map<string, string[]>();
@@ -68,6 +76,7 @@ async function main([verb, ...rest]: string[]) {
   const text = flags.has('--text');
   const one = (name: string) => values.get(name)?.[0];
   const print = (value: unknown, plain: () => string) => process.stdout.write((text ? plain() : JSON.stringify(value, null, 2)) + '\n');
+  if (verb === 'report' && flags.has('--help')) { process.stdout.write(reportGuide()); return; }
   const path = databasePath(), folder = dirname(path);
 
   if (verb === 'archive') {
@@ -141,6 +150,23 @@ async function main([verb, ...rest]: string[]) {
       const result = flags.has('--open') ? { ...page, opened: await openPage(page.path) } : page;
       print(result, () => `The page is at ${page.path} (${(page.bytes / 1e6).toFixed(1)} MB).` +
         (!('opened' in result) ? '' : result.opened ? ' It was handed to the browser.' : ' Nothing here could open it: open the file in a browser by hand.'));
+    } else if (verb === 'report') {
+      const report = readReport(db, words[0], pluginVersion() ?? ''), files = reportFiles(report, folder), share = flags.has('--share');
+      writeText(files.page, reportHtml(report));
+      writeText(files.saved, JSON.stringify(report, null, 2) + '\n');
+      const notes = [...(unbacked(report).length ? [`No figure in the report shows these numbers: ${unbacked(report).join('; ')}. Correct them, or add the figure they come from.`] : []),
+        ...report.findings.flatMap(item => (item.changes?.more ? [`Finding ${item.number} shows the first ${item.changes.rows.length} changes and counts ${item.changes.more} more. "kinds" and "only" narrow it.`] : []))];
+      if (share) {
+        const public_ = shared(report), found = leaks(db, public_, values.get('--allow') ?? []);
+        if (found.length) throw new Error([`The report is at ${files.page}`, ...notes, leaksText(found)].join('\n'));
+        writeText(files.sharedPage, reportHtml(public_));
+        writeText(files.sharedText, reportText(public_));
+      }
+      const opened = flags.has('--open') ? await openPage(share ? files.sharedPage : files.page) : null;
+      const result = { page: files.page, saved: files.saved, ...(share ? { shared: { page: files.sharedPage, markdown: files.sharedText } } : {}), ...(opened === null ? {} : { opened }), notes };
+      print(result, () => [`The report is at ${files.page}`, `It can be drawn again from ${files.saved}`,
+        ...(share ? [`To share: ${files.sharedPage}`, `     and: ${files.sharedText}`] : []),
+        ...(opened === null ? [] : [opened ? 'It was handed to the browser.' : 'Nothing here could open it: open the file in a browser by hand.']), ...notes].join('\n'));
     } else if (verb === 'sql') {
       // A statement can also come from a file or from standard input ("-"), because the Windows launcher for
       // PowerShell hands arguments through cmd, which fills in %NAME% and drops double quotes.

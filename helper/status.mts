@@ -7,6 +7,11 @@ import { transcriptParserVersion } from './history-parser.mts';
 // What the answers rest on: the period covered, the logs read, the archive, the last pass, and anything that
 // needs attention. An answer about a change is only as good as the records behind it, so this is asked first.
 
+// Null when the files are not installed as a plugin.
+export function pluginVersion(): string | null {
+  try { return JSON.parse(readFileSync(join(import.meta.dirname, '..', '.claude-plugin', 'plugin.json'), 'utf8')).version; } catch { return null; }
+}
+
 const iso = (ms: unknown) => (typeof ms === 'number' ? new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z') : null);
 const day = 86_400_000;
 
@@ -49,8 +54,7 @@ export function status(db: DatabaseSync, path: string, dataFolder: string, waiti
     problems.push(`The session-start hook has not run a pass ${lastHook ? `since ${iso(lastHook.started)}` : 'in the passes on record'}. ` +
       'It starts "node" from the path Claude Code was started with: check that Node.js 24 or later is on it, and that the plugin is enabled.');
   }
-  let version: string | null = null;
-  try { version = JSON.parse(readFileSync(join(import.meta.dirname, '..', '.claude-plugin', 'plugin.json'), 'utf8')).version; } catch { /* not installed as a plugin */ }
+  const version = pluginVersion();
   const size = (file: string) => { try { return statSync(file).size; } catch { return 0; } };
   return {
     version, node: process.version, dataFolder, ledgerBytes: size(path) + size(`${path}-wal`),

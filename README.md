@@ -39,6 +39,7 @@ The command also runs by hand: `bin/cc-insights` in the plugin's folder (`bin\cc
 | `request <id>` | One request with its settings, shape, tool calls and the requests around it |
 | `sql "<select>"` | One read-only query against the views; `views` lists them |
 | `page [--open] [--out <file>]` | Build the overview page, described below; `--open` shows it in the browser |
+| `report <file.json> [--share] [--open]` | Save the answer to one question as a page, described below; `report --help` prints how to write the file |
 | `archive on\|off\|images keep\|images leave-out` | Whether copies of the logs are kept, with or without embedded files |
 
 A period is a day or a first and a last day: `2026-12-01..2026-12-07`. Days follow your computer's time zone.
@@ -68,6 +69,20 @@ When the kind of work differed between the periods, by model, effort or project,
 **The page is private.** It is one file, `pages/overview.html` in the data folder, and it needs no server and no connection. It holds numbers for each request and the names of your projects, tools, skills and instruction files, and no text from your conversations. It does not follow new requests by itself: build it again for that.
 
 Upgrading from 0.11.0 needs no action. One command answers differently: `compare --project` now counts sessions that worked from a folder beneath the project, which it used to leave out.
+
+## Keep an answer as a report
+
+From 0.13.0 the answer to a question can be saved as a page. Ask as before and add that you want a report:
+
+> My context seems to fill up sooner than a few weeks ago. Find out whether something changed, and save the answer as a report I can attach to a bug report.
+
+The agent writes the words and names the queries. `cc-insights report` runs the queries and draws the page, so the figures come from your logs and are not typed. Each claim stands with its figures and its query, and says whether it is recorded or inferred. A number in the text that no figure on the page shows is pointed out to the agent. The page ends with what the logs do not show.
+
+Reports are kept in the `reports` folder of the data folder, each as a page and a `.json` file. The `.json` holds the figures as they were: change its words and run `cc-insights report` on it, and the same report is drawn again. The same question asked again on the same day replaces the report.
+
+**The report is private, like the overview page. To share one,** ask for a version to share, or add `--share`. It also writes a page and a Markdown file without the names of your projects, folders, plugins and MCP servers; your figures, the models and the versions of Claude Code stay in. If the text or a table still holds one of those names, your user name, a path, an email address or an identifier, the shared files are not written, and the command says where it stands. It knows the names in your logs and no others: a customer mentioned only in the text is not caught, so read the file before you send it. cc-insights sends nothing itself.
+
+Upgrading from 0.12.0 needs no action. Start a new session to get the skill that offers a report.
 
 ## Use the pane
 

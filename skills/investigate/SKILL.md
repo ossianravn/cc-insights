@@ -23,6 +23,8 @@ Two kinds of cause look the same from the inside. **Claude Code changed**: an up
 
 6. **Answer.** Lead with the answer in at most four sentences: what changed, when, and whose change it was. Then the figures, each with its median beside the mean and the number of requests or conversations it rests on. Then what the logs do not show.
 
+7. **Offer a report** when the answer is worth keeping or sending: a page with the answer and the figures behind it, and a version without private names for a bug report. When the user wants one, `cc-insights report --help` prints how to write it; follow that in place of a layout of your own.
+
 ## Which measure answers which complaint
 
 - **Context fills sooner, more compaction**: the `Context limit` group (how large a conversation gets, and the context at which Claude Code compacts it: that is the limit, and no setting sent with a request says it), then `Start of a conversation` (what is loaded before the first message).
@@ -49,6 +51,6 @@ A `system prompt` row names its kind of request in brackets. `sdk` is the Deskto
 - A figure marked `*` rests on fewer than 30. Say so beside it.
 - Sizes are characters and tokens are tokens. A conversion between them is a rough estimate and is called one.
 
-The output names projects and file paths. Keep them in the conversation with the user; leave them out of anything written to be shared, such as a bug report, unless the user says otherwise.
+The output names projects and file paths. Keep them in the conversation with the user; leave them out of anything written to be shared, such as a bug report, unless the user says otherwise. `cc-insights report --share` searches for them, and the user reads the result before it is sent.
 
 If `cc-insights` is not found, run `node "${CLAUDE_PLUGIN_ROOT}/bin/cc-insights.mjs"` in its place. It needs Node.js 24 or later; when that is missing, tell the user so and stop.

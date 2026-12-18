@@ -72,7 +72,7 @@ const kindOf = (row: Change) => (row.kind === 'tool' ? (row.origin === 'built in
 
 // The changes as entries of a day. What arrives together is one entry: the tools of one server, the skills of one
 // plugin, and a subject that changed several times in a day.
-function entries(rows: readonly Change[], first: number): Entry[] {
+export function entries(rows: readonly Change[], first: number): Entry[] {
   const groups = new Map<string, { rows: Change[]; group: string | null }>();
   for (const row of rows) {
     const group = family(row);
@@ -130,13 +130,13 @@ export function pageData(db: DatabaseSync, path: string, dataFolder: string, now
 
 export type PageData = ReturnType<typeof pageData>;
 
-const asset = (name: string) => readFileSync(join(import.meta.dirname, '..', 'page', name), 'utf8');
+export const asset = (name: string) => readFileSync(join(import.meta.dirname, '..', 'page', name), 'utf8');
 
-// Puts the page together. The two scripts become one, so the file needs nothing beside it; its policy forbids it
+// Puts the page together. The scripts become one, so the file needs nothing beside it; its policy forbids it
 // to fetch anything, so what it holds cannot leave through it.
 export function pageHtml(data: PageData): string {
-  const script = [asset('figures.mjs'), asset('page.mjs')].join('\n').replace(/^import .*$/gm, '').replace(/^export /gm, '');
-  const parts: Record<string, string> = { style: asset('page.css'), script, data: gzipSync(JSON.stringify(data), { level: 9 }).toString('base64') };
+  const script = ['words.mjs', 'figures.mjs', 'page.mjs'].map(asset).join('\n').replace(/^import .*$/gm, '').replace(/^export /gm, '');
+  const parts: Record<string, string> = { style: asset('base.css') + asset('page.css'), script, data: gzipSync(JSON.stringify(data), { level: 9 }).toString('base64') };
   return asset('page.html').replace(/<!--(style|script|data)-->/g, (_, name: string) => parts[name]!);
 }
 

@@ -7,7 +7,7 @@ import { instant } from './query.mts';
 // between periods is often a difference in what was being done.
 
 // Under this many, a figure is marked: it rests on few requests.
-const few = 30;
+export const few = 30;
 // A share that moved by at least this much makes the mix "different".
 const shift = 0.10;
 
@@ -134,14 +134,18 @@ export function starts(db: DatabaseSync, span: Period, rows: readonly Row[]) {
   return found;
 }
 
-function failedCalls(db: DatabaseSync, span: Period, ids: ReadonlySet<string>) {
-  let resolved = 0, failed = 0;
+// How the tool calls of each request ended.
+function callResults(db: DatabaseSync, span: Period, ids: ReadonlySet<string>) {
+  const found = new Map<string, { resolved: number; failed: number }>();
   for (const call of db.prepare('SELECT request, outcome FROM tool_calls WHERE at >= ? AND at < ? AND outcome IS NOT NULL').iterate(span.from, span.to)) {
-    if (!ids.has(String(call.request)) || (call.outcome !== 'succeeded' && call.outcome !== 'reported_error')) continue;
-    resolved += 1;
-    if (call.outcome === 'reported_error') failed += 1;
+    const id = String(call.request);
+    if (!ids.has(id) || (call.outcome !== 'succeeded' && call.outcome !== 'reported_error')) continue;
+    const held = found.get(id) ?? { resolved: 0, failed: 0 };
+    held.resolved += 1;
+    if (call.outcome === 'reported_error') held.failed += 1;
+    found.set(id, held);
   }
-  return { resolved, failed };
+  return found;
 }
 
 // The automatic compactions of the main agent in the period, in the conversations the requests come from.
@@ -157,16 +161,122 @@ const mixOf = (rows: readonly Row[], pick: (row: Row) => string | null) => {
   return counts;
 };
 
+// What a period's figures are worked out from.
+export function gather(db: DatabaseSync, span: Period, filters: Filters) {
+  const rows = select(db, span, filters);
+  const main = rows.filter(row => row.scope === 'main');
+  return { span, rows, main, starts: filters.scope === 'subagent' ? [] : starts(db, span, rows),
+    compactions: filters.scope === 'subagent' ? [] : compactions(db, span, new Set(main.map(row => row.conversation))),
+    calls: callResults(db, span, new Set(rows.map(row => row.id))) };
+}
+export type Gathered = ReturnType<typeof gather>;
+
+// The same, a day at a time, in this computer's time. A day without a request is left out.
+export function byDay(s: Gathered): Map<string, Gathered> {
+  const days = new Map<string, Gathered>();
+  const on = (at: string) => {
+    const day = dayOf(new Date(at)), held = days.get(day);
+    if (held) return held;
+    const made = { span: s.span, rows: [], main: [], starts: [], compactions: [], calls: s.calls } as Gathered;
+    days.set(day, made);
+    return made;
+  };
+  for (const row of s.rows) on(row.at).rows.push(row);
+  for (const row of s.main) on(row.at).main.push(row);
+  for (const item of s.starts) on(item.row.at).starts.push(item);
+  for (const item of s.compactions) on(item.at).compactions.push(item);
+  return new Map([...days].sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+
+// A measure is worked out from a period. One that rests on a handful of values a day, such as one per
+// conversation, also has those values as points with their time, because a day's median would hide them.
+type Point = { at: string; value: number };
+export type Definition = { group: string; measure: string; unit: string; kind: Kind; of: string; value: (s: Gathered) => Side; points?: (s: Gathered) => Point[] };
+const valuesOf = (points: readonly Point[]) => spread(points.map(point => point.value));
+
+const each = (name: string, unit: string, pick: (row: Row) => number | null): Definition => ({
+  group: 'Per request', measure: name, unit, kind: 'per request', of: 'requests', value: s => spread(s.rows.flatMap(row => pick(row) ?? [])) });
+const rates = (name: string, unit: string, of: string, value: (s: Gathered) => Side, group = 'Rates'): Definition => ({ group, measure: name, unit, kind: 'rate', of, value });
+
+const limits = 'Context limit (main agent)', beginning = 'Start of a conversation';
+const cut = (name: string, pick: (item: Gathered['compactions'][number]) => number | null): Definition => {
+  const points = (s: Gathered) => s.compactions.flatMap(item => { const value = pick(item); return value === null ? [] : [{ at: item.at, value }]; });
+  return { group: limits, measure: name, unit: 'tokens', kind: 'per compaction', of: 'automatic compactions', points, value: s => valuesOf(points(s)) };
+};
+const start = (name: string, unit: string, pick: (item: Gathered['starts'][number]) => number | null): Definition => {
+  const points = (s: Gathered) => s.starts.flatMap(item => { const value = pick(item); return value === null ? [] : [{ at: item.row.at, value }]; });
+  return { group: beginning, measure: name, unit, kind: 'per conversation', of: 'conversations', points, value: s => valuesOf(points(s)) };
+};
+const setup = (kind: string, field: 'names' | 'size' | 'items') => (item: Gathered['starts'][number]) =>
+  (item.setup === null ? null : item.setup.get(kind)?.[field] ?? 0);
+const largest = (s: Gathered): Point[] => {
+  const most = new Map<string, Point>();
+  for (const row of s.main) {
+    if (row.context_tokens !== null && row.context_tokens > (most.get(row.conversation)?.value ?? -1)) most.set(row.conversation, { at: row.at, value: row.context_tokens });
+  }
+  return [...most.values()];
+};
+
+export const definitions: readonly Definition[] = [
+  each('context tokens', 'tokens', row => row.context_tokens),
+  each('uncached input tokens', 'tokens', row => row.input_tokens),
+  each('cache read tokens', 'tokens', row => row.cache_read_tokens),
+  each('cache write tokens', 'tokens', row => row.cache_write_tokens),
+  each('output tokens', 'tokens', row => row.output_tokens),
+  each('reasoning tokens', 'tokens', row => row.reasoning_tokens),
+  each('tool calls', 'calls', row => row.tool_calls),
+  each('response seconds', 'seconds', row => row.seconds),
+
+  rates('context read from cache', 'percent', 'requests', s => {
+    const known = s.rows.filter(row => row.context_tokens !== null && row.cache_read_tokens !== null);
+    const context = total(known, row => row.context_tokens);
+    return rate(known.length, context ? 100 * total(known, row => row.cache_read_tokens) / context : null);
+  }),
+  rates('output tokens per second', 'tokens per second', 'requests', s => {
+    const timed = s.rows.filter(row => row.seconds !== null && row.seconds > 0 && row.output_tokens !== null);
+    const seconds = total(timed, row => row.seconds);
+    return rate(timed.length, seconds ? total(timed, row => row.output_tokens) / seconds : null);
+  }),
+  rates('failed tool calls', 'percent', 'tool calls with a result', s => {
+    let resolved = 0, failed = 0;
+    for (const row of s.rows) { const calls = s.calls.get(row.id); resolved += calls?.resolved ?? 0; failed += calls?.failed ?? 0; }
+    return rate(resolved, resolved ? 100 * failed / resolved : null);
+  }),
+  rates('requests per finished turn', 'requests', 'finished turns', s => {
+    const turns = s.rows.filter(row => row.stop_reason === 'end_turn').length;
+    return rate(turns, turns ? s.rows.length / turns : null);
+  }),
+
+  // How far a conversation's context gets, and where Claude Code cuts it down. The context before an
+  // automatic compaction is where the limit lay; no setting sent with a request says it.
+  { group: limits, measure: 'largest context of a conversation', unit: 'tokens', kind: 'per conversation', of: 'conversations', points: largest, value: s => valuesOf(largest(s)) },
+  cut('context tokens before an automatic compaction', item => item.context_before),
+  cut('context tokens after it', item => item.context_after),
+  rates('automatic compactions per 1,000 requests', 'compactions', 'requests', s => rate(s.main.length, s.main.length ? 1000 * s.compactions.length / s.main.length : null), limits),
+
+  start('context tokens of the first request', 'tokens', item => item.context),
+  start('system prompt characters', 'characters', item => item.shape?.system ?? null),
+  start('tool definition characters', 'characters', item => item.shape?.tools ?? null),
+  start('tools defined', 'tools', item => item.shape?.count ?? null),
+  start('instruction file characters', 'characters', setup('instruction file', 'size')),
+  start('instruction files', 'files', setup('instruction file', 'names')),
+  start('skill list characters', 'characters', setup('skills', 'size')),
+  start('skills listed', 'skills', setup('skills', 'items')),
+  start('mcp server instruction characters', 'characters', setup('mcp server', 'size')),
+  start('mcp servers', 'servers', setup('mcp server', 'names')),
+  start('deferred tool list characters', 'characters', setup('deferred tools', 'size')),
+  start('deferred tools', 'tools', setup('deferred tools', 'items')),
+  start('requests in the conversation', 'requests', item => item.requests),
+];
+
+// The client versions with the day each was first seen, in order.
+export const versionsSeen = (db: DatabaseSync) => (db.prepare(`SELECT client_version AS version, min(observed_at) AS first FROM main.transcript_responses
+  WHERE client_version IS NOT NULL AND observed_at IS NOT NULL GROUP BY client_version ORDER BY first`).all() as { version: string; first: number }[])
+  .map(item => ({ ...item, day: dayOf(new Date(item.first)) }));
+
 export function compare(db: DatabaseSync, earlier: Period, recent: Period, filters: Filters = {}) {
   if (filters.scope !== undefined && filters.scope !== 'main' && filters.scope !== 'subagent') throw new Error('--scope is main or subagent.');
-  const gather = (span: Period) => {
-    const rows = select(db, span, filters);
-    const main = rows.filter(row => row.scope === 'main');
-    return { span, rows, main, starts: filters.scope === 'subagent' ? [] : starts(db, span, rows),
-      compactions: filters.scope === 'subagent' ? [] : compactions(db, span, new Set(main.map(row => row.conversation))),
-      calls: failedCalls(db, span, new Set(rows.map(row => row.id))) };
-  };
-  const a = gather(earlier), b = gather(recent);
+  const a = gather(db, earlier, filters), b = gather(db, recent, filters);
 
   // A filter that matches nothing is most often a misspelt value: say what there is to choose from.
   if (!a.rows.length && !b.rows.length && Object.keys(filters).length) {
@@ -177,72 +287,9 @@ export function compare(db: DatabaseSync, earlier: Period, recent: Period, filte
     throw new Error(`No request in either period matches. Recorded in these periods:\n  ${choices.join('\n  ')}`);
   }
 
-  const measures: Measure[] = [];
-  const each = (name: string, unit: string, pick: (row: Row) => number | null) => measures.push(measure('Per request', name, unit, 'per request', 'requests',
-    spread(a.rows.flatMap(row => pick(row) ?? [])), spread(b.rows.flatMap(row => pick(row) ?? []))));
-  each('context tokens', 'tokens', row => row.context_tokens);
-  each('uncached input tokens', 'tokens', row => row.input_tokens);
-  each('cache read tokens', 'tokens', row => row.cache_read_tokens);
-  each('cache write tokens', 'tokens', row => row.cache_write_tokens);
-  each('output tokens', 'tokens', row => row.output_tokens);
-  each('reasoning tokens', 'tokens', row => row.reasoning_tokens);
-  each('tool calls', 'calls', row => row.tool_calls);
-  each('response seconds', 'seconds', row => row.seconds);
-
-  const rates = (name: string, unit: string, of: string, value: (s: typeof a) => Side) => measures.push(measure('Rates', name, unit, 'rate', of, value(a), value(b)));
-  rates('context read from cache', 'percent', 'requests', s => {
-    const known = s.rows.filter(row => row.context_tokens !== null && row.cache_read_tokens !== null);
-    const context = total(known, row => row.context_tokens);
-    return rate(known.length, context ? 100 * total(known, row => row.cache_read_tokens) / context : null);
-  });
-  rates('output tokens per second', 'tokens per second', 'requests', s => {
-    const timed = s.rows.filter(row => row.seconds !== null && row.seconds > 0 && row.output_tokens !== null);
-    const seconds = total(timed, row => row.seconds);
-    return rate(timed.length, seconds ? total(timed, row => row.output_tokens) / seconds : null);
-  });
-  rates('failed tool calls', 'percent', 'tool calls with a result', s => rate(s.calls.resolved, s.calls.resolved ? 100 * s.calls.failed / s.calls.resolved : null));
-  rates('requests per finished turn', 'requests', 'finished turns', s => {
-    const turns = s.rows.filter(row => row.stop_reason === 'end_turn').length;
-    return rate(turns, turns ? s.rows.length / turns : null);
-  });
-
-  if (filters.scope !== 'subagent') {
-    // How far a conversation's context gets, and where Claude Code cuts it down. The context before an
-    // automatic compaction is where the limit lay; no setting sent with a request says it.
-    const largest = (s: typeof a) => {
-      const most = new Map<string, number>();
-      for (const row of s.main) if (row.context_tokens !== null) most.set(row.conversation, Math.max(most.get(row.conversation) ?? 0, row.context_tokens));
-      return spread([...most.values()]);
-    };
-    measures.push(measure('Context limit (main agent)', 'largest context of a conversation', 'tokens', 'per conversation', 'conversations', largest(a), largest(b)));
-    const cut = (name: string, pick: (item: ReturnType<typeof compactions>[number]) => number | null) =>
-      measures.push(measure('Context limit (main agent)', name, 'tokens', 'per compaction', 'automatic compactions',
-        spread(a.compactions.flatMap(item => pick(item) ?? [])), spread(b.compactions.flatMap(item => pick(item) ?? []))));
-    cut('context tokens before an automatic compaction', item => item.context_before);
-    cut('context tokens after it', item => item.context_after);
-    measures.push(measure('Context limit (main agent)', 'automatic compactions per 1,000 requests', 'compactions', 'rate', 'requests',
-      rate(a.main.length, a.main.length ? 1000 * a.compactions.length / a.main.length : null),
-      rate(b.main.length, b.main.length ? 1000 * b.compactions.length / b.main.length : null)));
-
-    const start = (name: string, unit: string, pick: (item: ReturnType<typeof starts>[number]) => number | null) =>
-      measures.push(measure('Start of a conversation', name, unit, 'per conversation', 'conversations',
-        spread(a.starts.flatMap(item => pick(item) ?? [])), spread(b.starts.flatMap(item => pick(item) ?? []))));
-    const setup = (kind: string, field: 'names' | 'size' | 'items') => (item: ReturnType<typeof starts>[number]) =>
-      (item.setup === null ? null : item.setup.get(kind)?.[field] ?? 0);
-    start('context tokens of the first request', 'tokens', item => item.context);
-    start('system prompt characters', 'characters', item => item.shape?.system ?? null);
-    start('tool definition characters', 'characters', item => item.shape?.tools ?? null);
-    start('tools defined', 'tools', item => item.shape?.count ?? null);
-    start('instruction file characters', 'characters', setup('instruction file', 'size'));
-    start('instruction files', 'files', setup('instruction file', 'names'));
-    start('skill list characters', 'characters', setup('skills', 'size'));
-    start('skills listed', 'skills', setup('skills', 'items'));
-    start('mcp server instruction characters', 'characters', setup('mcp server', 'size'));
-    start('mcp servers', 'servers', setup('mcp server', 'names'));
-    start('deferred tool list characters', 'characters', setup('deferred tools', 'size'));
-    start('deferred tools', 'tools', setup('deferred tools', 'items'));
-    start('requests in the conversation', 'requests', item => item.requests);
-  }
+  // The context limit and the start of a conversation are the main agent's.
+  const asked = definitions.filter(item => filters.scope !== 'subagent' || (item.group !== limits && item.group !== beginning));
+  const measures = asked.map(item => measure(item.group, item.measure, item.unit, item.kind, item.of, item.value(a), item.value(b)));
 
   // The mix: what share of the requests each value has in each period.
   const dimensions: [string, keyof Filters | null, (row: Row) => string | null][] = [
@@ -276,10 +323,9 @@ export function compare(db: DatabaseSync, earlier: Period, recent: Period, filte
     }
   }
   // A period that spans an update mixes before and after, and two periods that both lie after it look alike.
-  const firstSeen = db.prepare(`SELECT client_version AS version, min(observed_at) AS first FROM main.transcript_responses
-    WHERE client_version IS NOT NULL AND observed_at IS NOT NULL GROUP BY client_version ORDER BY first`).all() as { version: string; first: number }[];
-  const inside = (span: Period) => firstSeen.filter(item => item.first >= Date.parse(span.from) + 86_400_000 && item.first < Date.parse(span.to))
-    .map(item => ({ version: item.version, day: dayOf(new Date(item.first)) }));
+  const seen = versionsSeen(db);
+  const inside = (span: Period) => seen.filter(item => item.first >= Date.parse(span.from) + 86_400_000 && item.first < Date.parse(span.to))
+    .map(({ version, day }) => ({ version, day }));
   const updatesInside = { earlier: inside(earlier), recent: inside(recent) };
   for (const [name, found] of Object.entries(updatesInside)) {
     if (found.length) notes.push(`The ${name} period spans ${found.length === 1 ? 'an update' : 'updates'} of Claude Code: ${found.map(item => `${item.version} was first seen on ${item.day}`).join(', ')}. ` +
