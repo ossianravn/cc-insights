@@ -1,13 +1,13 @@
 ---
 name: overview
-description: Open a page of Claude Code's history in the browser, two periods side by side with every update and setup change marked. Use when the user wants to see or browse their usage or what changed over time. For why something changed, use investigate.
+description: Open a page in the browser that compares Claude Code sessions, before and after an update, by thinking level, or with and without an experiment identifier, and lists what changed each day. Use when the user wants to see or browse their usage, or how sessions differ. For why something changed, use investigate.
 ---
 
 # Open the overview page
 
 Run `cc-insights page --open --text`. It reads the logs, builds one HTML file from the local ledger and hands it to the browser. Done when the reply names the file and says that it was handed to the browser.
 
-Then give the user the file's path and, in one sentence, where to begin: choose a period at the top, or **Since an update**. The page recalculates every figure itself, so a question about another period, model or project needs no new build; new requests do.
+Then give the user the file's path and, in one sentence, where to begin: **Periods**, **Thinking levels** or **Experiments** at the top, then a measure. The page works out every figure itself, so another comparison, model or project needs no new build; new requests do.
 
 - A reply that nothing could open the file: give the path and ask the user to open it.
 - The ledger holds no requests yet: run `cc-insights scan --all`, then build again.

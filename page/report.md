@@ -40,7 +40,7 @@ A report is the saved answer to one question: a page with your words and, beside
 - **`claim`** is the heading: a full sentence that says what was found, in the user's language. The strongest finding comes first; three or four are plenty, eight the most. A claim reaches as far as its query: one that says "since 10 March" needs a query that runs to today.
 - **`basis`** is `recorded` or `inferred`, as the investigate skill tells them apart.
 - Each finding rests on one query:
-  - **`compare`** takes `earlier` and `recent`, or `around` and `days`; the filters `model`, `effort`, `project` and `scope`; and `measures`, named as `cc-insights compare` prints them. `chart` draws one measure day by day with the updates marked: use it for the finding that carries the answer.
+  - **`compare`** takes `earlier` and `recent`, or `around` and `days`; the filters `model`, `effort`, `project`, `scope` and `experiment`; and `measures`, named as `cc-insights compare` prints them. `chart` draws one measure day by day with the updates marked: use it for the finding that carries the answer.
   - **`changes`** takes `since`, and `until`, `kinds` and `only` (a list of words, one of which the name must hold) to keep it to the rows the claim is about.
   - **`sql`** is one SELECT over the views, with at most 20 rows and 6 columns. Name the columns as a reader would: `AS "Largest context"`.
 - **`notShown`** lists what the logs cannot say about this question.

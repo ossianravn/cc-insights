@@ -1,6 +1,15 @@
 // What code outside the page uses of it. The page's own data has the type PageData in helper/page.mts.
-export type PageMeasure = { key: string; name: string; compare: string; unit: string; of: string; value: (side: any) => { n: number; mean: number | null; median: number | null } };
+export type Session = { day: number; requests: number; level: string | number | null; experiment: string | null; project: string | null; version: string | null; values: Record<string, number | null> };
+export type Group = { name: string | number; sessions: Session[]; marker?: boolean; against?: Group; where?: 'same' | 'before' | 'after' };
+export type Difference = { by: number; percent: number | null; apart: number; enough: boolean; clear: boolean };
+export type PageMeasure = { key: string; group: string; name: string; compare: string; unit: string; mean?: boolean; start?: boolean };
+export const least: number;
 export const few: number;
 export const measures: readonly PageMeasure[];
-export function filtered(data: any, filters?: { model?: string | null; project?: string | null }): any[];
-export function gather(data: any, days: any[], from: number, to: number): any;
+export function middle(values: readonly (number | null | undefined)[]): number | null;
+export function sessionsOf(data: any, filters?: { model?: string | null; level?: string | null; project?: string | null; levels?: boolean }, fewest?: number): { sessions: Session[]; short: Session[] };
+export function byPeriod(sessions: readonly Session[], split: number): Group[];
+export function byLevel(sessions: readonly Session[]): Group[];
+export function byExperiment(sessions: readonly Session[], from: number, to: number): Group[];
+export function difference(item: { key: string; unit: string }, before: Group, after: Group): Difference | null;
+export function strongest(item: { key: string; unit: string }, groups: readonly Group[]): (Difference & { before: Group; after: Group }) | null;

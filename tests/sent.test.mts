@@ -59,6 +59,7 @@ function history(requests = 240) {
   }
   text += line({ type: 'system', subtype: 'compact_boundary', sessionId: session, uuid: 'compaction-one', timestamp: stamp(requests + 1),
     compactMetadata: { trigger: 'auto', preTokens: 150000, postTokens: 9000, durationMs: 4200 } });
+  text += line({ type: 'atis-latch', atis: '', sessionId: session }) + line({ type: 'atis-latch', atis: '0123456789abcdef', sessionId: session });
   text += line({ type: 'cost-state', sessionId: session, totalCostUSD: 1.25, totalAPIDuration: 9000, totalLinesAdded: 4, totalLinesRemoved: 1 });
   return text;
 }
@@ -69,6 +70,7 @@ function short(number: number) {
   const hash = updated ? 'bbbbbbbbbbbbbbbb' : 'aaaaaaaaaaaaaaaa', version = updated ? '2.2.0' : '2.1.0';
   const start = updated ? 250 + (number - 20) * 12 : -600 + number * 20;
   let text = line({ type: 'api-request-shape', sessionId: session, shapeHash: hash, timestamp: stamp(start), version, shape: shapes[hash] });
+  if (number === 10) text += line({ type: 'atis-latch', atis: '', sessionId: session });
   for (let index = 0; index < 10; index += 1) {
     const at = stamp(start + index), id = `${number}-${index}`;
     text += line({ type: 'api-request', id: `request-${id}`, sessionId: session, timestamp: at, version, querySource: 'sdk', shapeHash: hash,
@@ -145,6 +147,11 @@ test('a pass records what was sent with each request, and none of its wording', 
   assert.deepEqual(work.rows("SELECT id, requests, compactions, cost_usd, client_versions FROM conversations WHERE id = 'conversation-one'"),
     [{ id: 'conversation-one', requests: 240, compactions: 1, cost_usd: 1.25, client_versions: '2.1.0,2.2.0' }]);
   assert.deepEqual(work.rows('SELECT requests, conversations, shapes FROM days'), [{ requests: 460, conversations: 23, shapes: 2 }]);
+
+  // The identifier Claude Code gave a session, the word that it gave none, and nothing where no record says.
+  assert.deepEqual(work.rows('SELECT experiment, count(*) AS conversations, sum(requests) AS requests FROM conversations GROUP BY 1 ORDER BY 1'), [
+    { experiment: null, conversations: 21, requests: 210 }, { experiment: '0123456789abcdef', conversations: 1, requests: 240 }, { experiment: 'none', conversations: 1, requests: 10 }]);
+  assert.deepEqual(work.rows("SELECT count(*) AS n FROM requests WHERE experiment = 'none'"), [{ n: 10 }]);
 
   // The ledger holds names, sizes and hashes. The words stay in the log and its copy.
   for (const name of readdirSync(work.data)) {
@@ -230,7 +237,7 @@ test('after an upgrade of the parser, a log is read again, from its copy when th
   };
   // As an older parser left it: the log read, nothing of what was sent recorded.
   const older = `UPDATE ingestion_cursors SET parser_version = 4; DELETE FROM sent_requests; DELETE FROM sent_shape_parts; DELETE FROM sent_parts;
-    DELETE FROM sent_shapes; DELETE FROM setup_items; DELETE FROM listed_skills; DELETE FROM response_details; DELETE FROM compactions; DELETE FROM session_costs;`;
+    DELETE FROM sent_shapes; DELETE FROM setup_items; DELETE FROM listed_skills; DELETE FROM response_details; DELETE FROM compactions; DELETE FROM session_costs; DELETE FROM session_experiments;`;
   forget(older);
   const again = work.json('main.mts', ['collect']);
   assert.deepEqual([again.index.logs, again.index.readAgain, again.index.requests], [0, 23, 0]);
@@ -242,6 +249,7 @@ test('after an upgrade of the parser, a log is read again, from its copy when th
   assert.equal(fromCopy.index.readAgainFromCopies, 1);
   assert.deepEqual(work.rows('SELECT (SELECT count(*) FROM main.sent_requests) AS requests, (SELECT count(*) FROM main.sent_shape_parts) AS parts, (SELECT count(*) FROM main.setup_items) AS setup, (SELECT count(*) FROM requests) AS responses'), before);
   assert.equal(work.rows("SELECT count(*) AS n FROM requests WHERE shape IS NOT NULL")[0].n, 460);
+  assert.equal(work.rows('SELECT count(experiment) AS n FROM requests')[0].n, 250);
   // And once is enough.
   assert.equal(work.json('main.mts', ['collect']).index.readAgainFromCopies, undefined);
 });

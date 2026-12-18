@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { setArchive } from './archive.mts';
 import { collect, waitingLogs } from './collect.mts';
-import { around, compare, compareText, period, type Filters } from './compare.mts';
+import { around, compare, compareText, filterNames, period, type Filters } from './compare.mts';
 import { databasePath, openLedger } from './ledger.mts';
 import { openPage, pageData, pageHtml, writePage } from './page.mts';
 import {
@@ -25,11 +25,12 @@ const usage = `cc-insights: what Claude Code sent and got back, from its own log
                                             what changed, in order; --summary counts per day
                                             kinds: "client version", model, "request setting", "beta flag",
                                             "system prompt", tool, "instruction file", "mcp server", skill
-  compare <earlier> <recent> [--model <m>] [--effort <e>] [--project <p>] [--scope main|subagent]
+  compare <earlier> <recent> [--model <m>] [--effort <e>] [--project <p>] [--scope main|subagent] [--experiment <id>|none]
   compare --around <date> [--days 7] [the same filters]
                                             two periods on a fixed set of measures, with medians and counts;
                                             a period is a day or first..last: 2026-12-01..2026-12-07;
-                                            a project is a folder, by path or name, with everything beneath it
+                                            a project is a folder, by path or name, with everything beneath it;
+                                            an experiment is the identifier Claude Code gave the session, if any
   shape-diff <hash> <hash> [--no-wording]   two request shapes: added, removed, resized, and the changed lines
   request <id>                              one request: settings, shape, tool calls, the requests around it
   sql "<select>" [--limit <rows>]           one read-only query against the views
@@ -49,7 +50,7 @@ const usage = `cc-insights: what Claude Code sent and got back, from its own log
 Dates are days in this computer's time (2026-12-01). The logs are read first when the last pass is more than
 ten minutes old; --no-scan skips that.`;
 
-const valued = ['--since', '--until', '--kind', '--limit', '--file', '--model', '--effort', '--project', '--scope', '--around', '--days', '--out', '--allow'];
+const valued = ['--since', '--until', '--kind', '--limit', '--file', '--model', '--effort', '--project', '--scope', '--experiment', '--around', '--days', '--out', '--allow'];
 const verbs = ['status', 'scan', 'changes', 'compare', 'shape-diff', 'request', 'sql', 'views', 'page', 'report', 'archive'];
 
 function parse(args: readonly string[]) {
@@ -134,7 +135,7 @@ async function main([verb, ...rest]: string[]) {
       if (date ? words.length !== 0 : words.length !== 2) throw new Error('compare takes two periods, or --around <date>.\n  cc-insights compare 2026-12-01..2026-12-07 2026-12-08..2026-12-14\n  cc-insights compare --around 2026-12-08 --days 7');
       const [earlier, recent] = date ? around(date, Number(one('--days') ?? 7)) : [period(words[0]!), period(words[1]!)];
       const filters: Filters = {};
-      for (const name of ['model', 'effort', 'project', 'scope'] as const) { const value = one(`--${name}`); if (value !== undefined) filters[name] = value; }
+      for (const name of filterNames) { const value = one(`--${name}`); if (value !== undefined) filters[name] = value; }
       const result = compare(db, earlier, recent, filters);
       print(result, () => compareText(result));
     } else if (verb === 'shape-diff') {

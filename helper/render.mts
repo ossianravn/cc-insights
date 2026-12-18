@@ -20,7 +20,8 @@ const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) 
 function heldStill({ filters }: Compared): string | null {
   const held = [filters.model === undefined ? null : modelName(filters.model), filters.effort === undefined ? null : `effort ${filters.effort}`,
     filters.project === undefined ? null : filters.project === someProject ? 'one project' : `project ${folderName(filters.project)}`,
-    filters.scope === undefined ? null : filters.scope === 'main' ? 'main agent' : 'subagents'].filter(item => item !== null).join(', ');
+    filters.scope === undefined ? null : filters.scope === 'main' ? 'main agent' : 'subagents',
+    filters.experiment === undefined ? null : filters.experiment === 'none' ? 'no experiment' : `experiment ${filters.experiment}`].filter(item => item !== null).join(', ');
   return held ? `${held.replace(/^./, letter => letter.toUpperCase())} only` : null;
 }
 // Where the kind of work differed too, which a reader needs beside the figures.

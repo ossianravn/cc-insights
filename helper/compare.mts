@@ -12,7 +12,8 @@ export const few = 30;
 const shift = 0.10;
 
 export type Period = { label: string; from: string; to: string; days: number };
-export type Filters = { model?: string; effort?: string; project?: string; scope?: string };
+export type Filters = { model?: string; effort?: string; project?: string; scope?: string; experiment?: string };
+export const filterNames = ['model', 'effort', 'project', 'scope', 'experiment'] as const;
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const dayOf = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
@@ -42,7 +43,7 @@ type Row = {
   model: string | null; effort: string | null; query_source: string | null; stop_reason: string | null;
   input_tokens: number | null; cache_read_tokens: number | null; cache_write_tokens: number | null; context_tokens: number | null;
   output_tokens: number | null; reasoning_tokens: number | null; tool_calls: number | null; seconds: number | null;
-  shape: string | null; request_id: string | null;
+  shape: string | null; request_id: string | null; experiment: string | null;
 };
 
 // A project is a folder and everything beneath it: a session that works from a subfolder is still in the project.
@@ -56,12 +57,12 @@ const sameProject = (project: string | null, wanted: string) => {
 
 export function select(db: DatabaseSync, span: Period, filters: Filters): Row[] {
   const where = ['at >= ?', 'at < ?'], values: string[] = [span.from, span.to];
-  for (const column of ['model', 'effort', 'scope'] as const) {
+  for (const column of ['model', 'effort', 'scope', 'experiment'] as const) {
     if (filters[column] !== undefined) { where.push(`${column} = ?`); values.push(filters[column]); }
   }
   const rows = db.prepare(`
     SELECT id, conversation, scope, at, project, client_version, model, effort, query_source, stop_reason, input_tokens,
-           cache_read_tokens, cache_write_tokens, context_tokens, output_tokens, reasoning_tokens, tool_calls, seconds, shape, request_id
+           cache_read_tokens, cache_write_tokens, context_tokens, output_tokens, reasoning_tokens, tool_calls, seconds, shape, request_id, experiment
     FROM requests WHERE ${where.join(' AND ')}
   `).all(...values) as Row[];
   return filters.project === undefined ? rows : rows.filter(row => sameProject(row.project, filters.project!));
@@ -282,7 +283,7 @@ export function compare(db: DatabaseSync, earlier: Period, recent: Period, filte
   if (!a.rows.length && !b.rows.length && Object.keys(filters).length) {
     const present = (column: string) => db.prepare(`SELECT DISTINCT ${column} AS value FROM requests WHERE at >= ? AND at < ? AND ${column} IS NOT NULL`)
       .all(earlier.from < recent.from ? earlier.from : recent.from, earlier.to > recent.to ? earlier.to : recent.to).map(row => String(row.value));
-    const choices = (['model', 'effort', 'project', 'scope'] as const).filter(column => filters[column] !== undefined)
+    const choices = filterNames.filter(column => filters[column] !== undefined)
       .map(column => `${column}: ${present(column).join(', ') || 'none'}`);
     throw new Error(`No request in either period matches. Recorded in these periods:\n  ${choices.join('\n  ')}`);
   }
@@ -296,6 +297,7 @@ export function compare(db: DatabaseSync, earlier: Period, recent: Period, filte
     ['model', 'model', row => row.model], ['effort', 'effort', row => row.effort],
     ['main agent or subagent', 'scope', row => row.scope], ['project', 'project', row => row.project],
     ['kind of request', null, row => row.query_source], ['client version', null, row => row.client_version],
+    ['experiment', 'experiment', row => row.experiment],
   ];
   const mix: { dimension: string; filter: string | null; differs: boolean; values: { value: string; earlier: number; recent: number }[] }[] = [];
   for (const [dimension, filter, pick] of dimensions) {

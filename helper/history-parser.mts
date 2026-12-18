@@ -4,7 +4,8 @@ import { parseSentRecord, responseDetails, type ResponseDetails, type SentRecord
 import { contentSize, metadataText, reportedUsage, transcriptProposals } from './transcript-schema.mts';
 
 // 5: the records of what was sent (request settings, request shapes, setup, compaction, cost).
-export const transcriptParserVersion = 5;
+// 6: the experiment marker of a session.
+export const transcriptParserVersion = 6;
 type Scope = 'main' | 'subagent' | 'unknown';
 
 export type HistoryResponse = {

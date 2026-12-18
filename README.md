@@ -34,7 +34,7 @@ The command also runs by hand: `bin/cc-insights` in the plugin's folder (`bin\cc
 | `status` | What the answers rest on: the period covered, logs read, the archive, the last pass, and anything that needs attention |
 | `scan [--all]` | Read the logs now |
 | `changes [--since <date>] [--until <date>] [--kind <kind>] [--summary]` | What changed, in order; `--summary` counts per day |
-| `compare <earlier> <recent>` or `compare --around <date> [--days 7]` | Two periods on a fixed set of measures, each with mean, median and the number of requests or conversations behind it. Filters: `--model`, `--effort`, `--project`, `--scope main\|subagent`. A project is a folder, by path or by name, with everything beneath it |
+| `compare <earlier> <recent>` or `compare --around <date> [--days 7]` | Two periods on a fixed set of measures, each with mean, median and the number of requests or conversations behind it. Filters: `--model`, `--effort`, `--project`, `--scope main\|subagent`, `--experiment <id>\|none`. A project is a folder, by path or by name, with everything beneath it |
 | `shape-diff <hash> <hash>` | Two request shapes: what was added, removed and resized, and the changed lines |
 | `request <id>` | One request with its settings, shape, tool calls and the requests around it |
 | `sql "<select>"` | One read-only query against the views; `views` lists them |
@@ -44,7 +44,7 @@ The command also runs by hand: `bin/cc-insights` in the plugin's folder (`bin\cc
 
 A period is a day or a first and a last day: `2026-12-01..2026-12-07`. Days follow your computer's time zone.
 
-`compare` measures, per request: context, uncached input, cache read, cache write, output and reasoning tokens, tool calls and response seconds. As rates: the share of context read from cache, output tokens per second, failed tool calls, and requests per finished turn. For the context limit: the largest context each conversation reached, the context before and after each automatic compaction, and compactions per 1,000 requests. Per conversation that began in the period: the context of its first request, and the size of what it started with (system prompt, tool definitions, instruction files, skill list, MCP server instructions, deferred tool list). It also shows the mix of each period by model, effort, project, main agent or subagent and client version, and says where the periods differ, because a difference between two weeks is often a difference in what you were doing.
+`compare` measures, per request: context, uncached input, cache read, cache write, output and reasoning tokens, tool calls and response seconds. As rates: the share of context read from cache, output tokens per second, failed tool calls, and requests per finished turn. For the context limit: the largest context each conversation reached, the context before and after each automatic compaction, and compactions per 1,000 requests. Per conversation that began in the period: the context of its first request, and the size of what it started with (system prompt, tool definitions, instruction files, skill list, MCP server instructions, deferred tool list). It also shows the mix of each period by model, effort, project, main agent or subagent, client version and experiment, and says where the periods differ, because a difference between two weeks is often a difference in what you were doing.
 
 Three things to know:
 
@@ -54,21 +54,25 @@ Three things to know:
 
 ## See it on a page
 
-From 0.12.0 the same figures can be looked at instead of asked for. Say "show me the Claude Code overview", or start the skill by name with `/cc-insights:overview`: it builds a page and opens it in your browser.
+You can also look at your sessions instead of asking about them. Say "show me the Claude Code overview", or start the skill by name with `/cc-insights:overview`: it builds a page and opens it in your browser.
 
-Choose a period at the top, the last 7, 14 or 30 days or the time since an update of Claude Code, and what to compare it with. Filters narrow both periods to one model or one project. Below them:
+The page compares sessions. Choose at the top what to set against what:
 
-- **Day by day** sets each measure over time under the days on which Claude Code or your setup changed. Point at a day, tap it, or use the arrow keys, to read its figures.
-- **Changes in the recent period** lists what changed each day, with Claude Code's own changes apart from those of your setup. Open a day to see each one.
-- **Largest shifts** ranks the measures by how far they moved, with what each rests on.
-- **What a conversation starts with** compares the sizes of the system prompt, tool definitions, instruction files, skill list and MCP server instructions.
-- **Coverage** says what the page rests on.
+- **Periods**: before and since an update of Claude Code, or the last 7, 14 or 30 days against those before.
+- **Thinking levels**: low, medium, high, xhigh and max beside each other.
+- **Experiments**: Claude Code gives some sessions an identifier. They are set against the sessions without one from the same days. The logs do not say what an identifier switches on.
 
-When the kind of work differed between the periods, by model, effort or project, the page says so under the two periods: part of a shift can be that.
+Then choose a model, a thinking level, a project and a measure. The line beside the measure gives the answer. Below it, each group has a row with one dot per session and its typical session marked, and **When** shows the same sessions on their days under the updates of Claude Code. Point at a dot, tap it, or use the arrow keys on a row, to read a session. **Every measure** shows all the measures at once; choose one to see it in the charts.
+
+Further down, **What changed** lists the changes of each day, with Claude Code's own apart from those of your setup. **Ask Claude** words a question about what you are looking at, to copy into a session, and **What this rests on** says which sessions count.
+
+A session counts once, however long it is, and needs at least 20 requests by the main agent. A difference is called clear only when the sessions themselves lie apart, and only between groups of at least five. It says that they differ, not why.
 
 **The page is private.** It is one file, `pages/overview.html` in the data folder, and it needs no server and no connection. It holds numbers for each request and the names of your projects, tools, skills and instruction files, and no text from your conversations. It does not follow new requests by itself: build it again for that.
 
 Upgrading from 0.11.0 needs no action. One command answers differently: `compare --project` now counts sessions that worked from a folder beneath the project, which it used to leave out.
+
+Upgrading to 0.14.0 needs no action. The page compares sessions, where it used to compare all requests of two periods, so its figures differ from those of the earlier page and of `compare`, which still counts requests. The charts by day and the list of largest shifts are gone; the measures the page no longer shows are in `compare`. The logs are read once more for the experiment identifiers, about half a minute per gigabyte, spread over the passes at the next session starts; `cc-insights scan --all` does it in one go.
 
 ## Keep an answer as a report
 
@@ -143,6 +147,7 @@ From 0.10.0, the database also records what Claude Code sent with each request, 
 - **Request shapes:** every combination of system prompt and tool definitions that was sent, with the size of each section of the system prompt and of each tool definition, and where each tool comes from (built in, an MCP server or a plugin).
 - **Setup of a conversation:** instruction files, the skills listed and the MCP servers, each with its size and a hash.
 - Speed, service tier and cache lifetime of each response, compactions, and Claude Code's own cost figure for a session.
+- **Experiment**, from 0.14.0: the identifier Claude Code gave a session, or that it gave none.
 
 The database holds names, sizes, hashes and times: the headings of the system prompt's sections, tool names, the paths of instruction files, skill and server names. It holds none of their wording.
 

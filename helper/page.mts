@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { compactions, period, select, starts } from './compare.mts';
 import { changes, type Change } from './query.mts';
@@ -9,7 +10,7 @@ import { status } from './status.mts';
 
 // The overview page: one HTML file with its data inside. The page works out every figure itself, for any period
 // and filter, so that nothing has to be built again and no server has to run. It carries a row of numbers per
-// request and not a sum per day, because a median cannot be put together from the medians of days. The rows hold
+// request and not a figure per session, because a filter decides which requests of a session count. The rows hold
 // no text, no request id and no conversation id. The file names projects and setup: it is private.
 
 const day = 86_400_000;
@@ -88,6 +89,19 @@ export function entries(rows: readonly Change[], first: number): Entry[] {
   });
 }
 
+// The reports saved so far, newest first. One that cannot be read is left out of the list, not a reason to fail.
+function reports(dataFolder: string) {
+  const folder = join(dataFolder, 'reports');
+  if (!existsSync(folder)) return [];
+  return readdirSync(folder).filter(name => name.endsWith('.json')).flatMap(name => {
+    const page = join(folder, name.replace(/json$/, 'html'));
+    try {
+      const { question, built } = JSON.parse(readFileSync(join(folder, name), 'utf8'));
+      return typeof question === 'string' && typeof built === 'string' && existsSync(page) ? [{ question, built, page: pathToFileURL(page).href }] : [];
+    } catch { return []; }
+  }).sort((a, b) => (a.built < b.built ? 1 : -1)).slice(0, 10);
+}
+
 export function pageData(db: DatabaseSync, path: string, dataFolder: string, now = new Date()) {
   const bounds = db.prepare('SELECT min(day) AS first, max(day) AS last FROM requests').get() as { first: string | null; last: string | null };
   if (bounds.first === null || bounds.last === null) throw new Error('The ledger holds no requests yet. Run "cc-insights scan --all" first.');
@@ -95,7 +109,7 @@ export function pageData(db: DatabaseSync, path: string, dataFolder: string, now
   const first = dayNumber(bounds.first), whole = period(`${bounds.first}..${today}`);
   const place = (at: string) => dayNumber(dayOf(new Date(at))) - first;
 
-  const models = listed(), projects = listed(), efforts = listed(), conversations = listed();
+  const models = listed(), projects = listed(), efforts = listed(), conversations = listed(), experiments = listed(), clients = listed();
   const calls = new Map((db.prepare(`SELECT request, sum(outcome = 'succeeded') AS succeeded, sum(outcome = 'reported_error') AS failed
     FROM tool_calls WHERE outcome IS NOT NULL GROUP BY request`).all() as { request: string; succeeded: number; failed: number }[]).map(row => [row.request, row]));
   const rows = select(db, whole, {}).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
@@ -109,9 +123,13 @@ export function pageData(db: DatabaseSync, path: string, dataFolder: string, now
     seconds: column(row => row.seconds), resolved: column(row => { const call = calls.get(row.id); return call ? call.succeeded + call.failed : 0; }),
     failed: column(row => calls.get(row.id)?.failed ?? 0),
   };
+  // What holds for a whole conversation, by its place: the marker it was given and the client it began with.
+  const opening = new Map<string, typeof rows[number]>();
+  for (const row of rows) if (!opening.has(row.conversation)) opening.set(row.conversation, row);
+  const perConversation = { experiment: [...opening.values()].map(row => experiments.place(row.experiment)), client: [...opening.values()].map(row => clients.place(row.client_version)) };
   const size = (item: ReturnType<typeof starts>[number], kind: string) => (item.setup === null ? null : item.setup.get(kind)?.size ?? 0);
   const begun = starts(db, whole, rows).map(item => ({
-    day: place(item.row.at), model: models.place(item.row.model), project: projects.place(item.row.project),
+    conversation: conversations.place(item.row.conversation), model: models.place(item.row.model), effort: efforts.place(item.row.effort), project: projects.place(item.row.project),
     context: item.context, system: item.shape?.system ?? null, tools: item.shape?.tools ?? null,
     instructions: size(item, 'instruction file'), skills: size(item, 'skills'), servers: size(item, 'mcp server'), deferred: size(item, 'deferred tools'),
   }));
@@ -121,9 +139,10 @@ export function pageData(db: DatabaseSync, path: string, dataFolder: string, now
   const { version, requests: covered, whatWasSent, logs, archive, lastPass, problems } = status(db, path, dataFolder, null);
   return {
     built: now.toISOString(), firstDay: bounds.first, days: dayNumber(today) - first + 1,
-    models: models.values(), projects: projects.values(), efforts: efforts.values(), requests, starts: begun, compactions: compacted,
+    models: models.values(), projects: projects.values(), efforts: efforts.values(), experiments: experiments.values(), clients: clients.values(),
+    requests, conversations: perConversation, starts: begun, compactions: compacted,
     versions: versions.map(item => ({ version: item.version, day: dayNumber(item.day) - first })),
-    changes: entries(changes(db).changes, first),
+    changes: entries(changes(db).changes, first), reports: reports(dataFolder),
     coverage: { version, requests: covered, whatWasSent, logs, archive, lastPass, problems },
   };
 }

@@ -1,5 +1,32 @@
 // How figures, days and names are written, the same on the overview page and in a report.
 
+// A measure goes by this name on a page, and by the name in front of it in `cc-insights compare`.
+export const titles = {
+  'context tokens': 'Context per request',
+  'uncached input tokens': 'Uncached input per request',
+  'cache read tokens': 'Cache read per request',
+  'cache write tokens': 'Cache written per request',
+  'output tokens': 'Output per request',
+  'reasoning tokens': 'Reasoning per request',
+  'tool calls': 'Tool calls per request',
+  'response seconds': 'Response time',
+  'context read from cache': 'Context read from cache',
+  'output tokens per second': 'Output per second',
+  'failed tool calls': 'Failed tool calls',
+  'requests per finished turn': 'Requests per finished turn',
+  'largest context of a conversation': 'Largest context of a conversation',
+  'context tokens before an automatic compaction': 'Context when compacted',
+  'context tokens after it': 'Context left after compaction',
+  'automatic compactions per 1,000 requests': 'Compactions per 1,000 requests',
+  'context tokens of the first request': 'Context of the first request',
+  'system prompt characters': 'System prompt',
+  'tool definition characters': 'Tool definitions',
+  'instruction file characters': 'Instruction files',
+  'skill list characters': 'Skill list',
+  'mcp server instruction characters': 'MCP server instructions',
+  'deferred tool list characters': 'Deferred tool list',
+};
+
 export const count = value => Math.round(value).toLocaleString('en-US');
 export const plural = (n, word) => `${count(n)} ${n === 1 ? word : `${word}s`}`;
 export const minus = text => text.replace('-', '−');

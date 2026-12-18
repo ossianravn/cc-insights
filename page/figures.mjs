@@ -1,124 +1,144 @@
+import { titles } from './words.mjs';
+
 // The figures of the overview page, worked out from the rows inside it. No drawing here, so that the same code runs
-// in the page and in the tests, where it is held against what `cc-insights compare` says for the same periods.
+// in the page and in the tests, where it is held against what `cc-insights compare` says for the same session.
+//
+// The unit is the session: every measure has one value per session, and a group of sessions is read by its middle
+// one, so that a long session counts no more than a short one.
 
-export const few = 30;
+// A session needs this many requests by the main agent, or its values say little.
+export const least = 20;
+// Under this many sessions a group is marked, and is not set against another.
+export const few = 5;
 
-// A period is a first and a last day, both included, counted from the first day of the data.
+const known = values => values.filter(value => value !== null && value !== undefined);
+export function middle(values) {
+  const sorted = Float64Array.from(known(values)).sort(), at = (sorted.length - 1) / 2;
+  return sorted.length ? (sorted[Math.floor(at)] + sorted[Math.ceil(at)]) / 2 : null;
+}
+const sum = values => values.reduce((total, value) => total + (value ?? 0), 0);
+const commonest = values => [...Map.groupBy(values, value => value)].sort((a, b) => b[1].length - a[1].length)[0][0];
+const context = (r, index) => (r.input[index] === null || r.read[index] === null || r.write[index] === null ? null : r.input[index] + r.read[index] + r.write[index]);
+
+const each = name => ({ rows, r }) => middle(rows.map(index => r[name][index]));
+const begun = name => ({ start }) => start?.[name] ?? null;
+
+// Every measure of a session, in the groups a complaint falls into. `compare` is the command's name for it.
+export const measures = [
+  { key: 'output', group: 'Work', compare: 'output tokens', unit: 'tokens', value: each('output') },
+  { key: 'reasoning', group: 'Work', compare: 'reasoning tokens', unit: 'tokens', value: each('reasoning') },
+  { key: 'calls', group: 'Work', compare: 'tool calls', unit: 'calls', mean: true, value: ({ rows, r }) => sum(rows.map(index => r.calls[index])) / rows.length },
+  { key: 'seconds', group: 'Speed', compare: 'response seconds', unit: 'seconds', value: each('seconds') },
+  { key: 'speed', group: 'Speed', compare: 'output tokens per second', unit: 'tokens', value: ({ rows, r }) => {
+    const timed = rows.filter(index => r.seconds[index] > 0 && r.output[index] !== null), seconds = sum(timed.map(index => r.seconds[index]));
+    return seconds ? sum(timed.map(index => r.output[index])) / seconds : null;
+  } },
+  { key: 'context', group: 'Context', compare: 'context tokens', unit: 'tokens', value: ({ rows, r }) => middle(rows.map(index => context(r, index))) },
+  { key: 'first', group: 'Context', compare: 'context tokens of the first request', unit: 'tokens', value: begun('context') },
+  { key: 'compacted', group: 'Context', compare: 'context tokens before an automatic compaction', unit: 'tokens', value: ({ compactions }) => middle(compactions.map(item => item.before)) },
+  { key: 'cached', group: 'Cache and errors', compare: 'context read from cache', unit: 'percent', value: ({ rows, r }) => {
+    const whole = rows.filter(index => context(r, index) !== null), all = sum(whole.map(index => context(r, index)));
+    return all ? 100 * sum(whole.map(index => r.read[index])) / all : null;
+  } },
+  { key: 'failed', group: 'Cache and errors', compare: 'failed tool calls', unit: 'percent', value: ({ rows, r }) => {
+    const resolved = sum(rows.map(index => r.resolved[index]));
+    return resolved ? 100 * sum(rows.map(index => r.failed[index])) / resolved : null;
+  } },
+  ...[['system', 'system prompt characters'], ['tools', 'tool definition characters'], ['instructions', 'instruction file characters'], ['skills', 'skill list characters'],
+    ['servers', 'mcp server instruction characters'], ['deferred', 'deferred tool list characters']]
+    .map(([key, compare]) => ({ key, group: 'Sent at the start of a session', compare, unit: 'characters', start: true, value: begun(key) })),
+].map(item => ({ ...item, name: titles[item.compare] }));
+
 // A folder stands for itself and everything beneath it.
 export function within(data, folder) {
-  const under = `${folder.toLowerCase().replace(/[\\/]+$/, '')}`;
+  const under = folder.toLowerCase().replace(/[\\/]+$/, '');
   return new Set(data.projects.flatMap((project, index) => {
     const path = project?.toLowerCase();
     return path === under || path?.startsWith(`${under}\\`) || path?.startsWith(`${under}/`) ? [index] : [];
   }));
 }
 
-// The rows that pass the filters, by day, so that a day or a period is a slice of them.
-export function filtered(data, { model = null, project = null } = {}) {
-  const wanted = model === null ? null : data.models.indexOf(model);
+// The sessions that pass the filters, each with its value of every measure. A session that changed its thinking level
+// counts with the requests at the level asked for, or, with `levels`, once for each level it used.
+export function sessionsOf(data, { model = null, level = null, project = null, levels = false } = {}, fewest = least) {
+  const r = data.requests, models = model === null ? null : data.models.indexOf(model), efforts = level === null ? null : data.efforts.indexOf(level);
   const projects = project === null ? null : within(data, project);
-  const passes = row => (wanted === null || row.model === wanted) && (projects === null || projects.has(row.project));
-  const days = Array.from({ length: data.days }, () => ({ rows: [], starts: [], compactions: [] }));
-  const r = data.requests;
+  const passes = (item, index) => (models === null || item('model', index) === models) && (efforts === null || item('effort', index) === efforts) && (projects === null || projects.has(item('project', index)));
+  const found = new Map(), ofRequest = (name, index) => r[name][index];
   for (let index = 0; index < r.day.length; index += 1) {
-    if ((wanted === null || r.model[index] === wanted) && (projects === null || projects.has(r.project[index]))) days[r.day[index]]?.rows.push(index);
+    if (!r.main[index] || r.output[index] === null || !passes(ofRequest, index)) continue;
+    const key = levels ? `${r.conversation[index]}|${r.effort[index]}` : r.conversation[index], held = found.get(key);
+    if (held) held.push(index); else found.set(key, [index]);
   }
-  for (const start of data.starts) if (passes(start)) days[start.day]?.starts.push(start);
-  for (const compaction of data.compactions) days[compaction.day]?.compactions.push(compaction);
-  return days;
+  const starts = new Map(data.starts.map(item => [item.conversation, item])), compactions = Map.groupBy(data.compactions, item => item.conversation);
+  const sessions = [], short = [];
+  for (const rows of found.values()) {
+    const first = rows[0], conversation = r.conversation[first], start = starts.get(conversation);
+    const session = { day: r.day[first], requests: rows.length, level: level ?? (levels ? data.efforts[r.effort[first]] : null), experiment: data.experiments[data.conversations.experiment[conversation]] };
+    if (rows.length < fewest) { short.push(session); continue; }
+    // What a session started with belongs to the model and the level its first request went to.
+    const own = start !== undefined && passes((name) => start[name]) && (!levels || start.effort === r.effort[first]) ? start : null;
+    const from = { rows, r, start: own, compactions: compactions.get(conversation) ?? [] };
+    sessions.push({ ...session, project: data.projects[commonest(rows.map(index => r.project[index]))], version: data.clients[data.conversations.client[conversation]],
+      values: Object.fromEntries(measures.map(item => [item.key, item.value(from)])) });
+  }
+  return { sessions, short };
 }
 
-export function gather(data, days, from, to) {
-  const span = days.slice(Math.max(0, from), to + 1), r = data.requests;
-  const rows = span.flatMap(day => day.rows), main = rows.filter(index => r.main[index]);
-  const conversations = new Set(main.map(index => r.conversation[index]));
-  return { data, rows, main, starts: span.flatMap(day => day.starts), days: span.length,
-    compactions: span.flatMap(day => day.compactions).filter(item => conversations.has(item.conversation)) };
+// What is set against what. Every session is in one group; `against` is the group another is read against.
+export function byPeriod(sessions, split) {
+  const before = { name: 'before', sessions: sessions.filter(item => item.day < split) };
+  return [before, { name: 'since', sessions: sessions.filter(item => item.day >= split), against: before }];
 }
 
-export function spread(values) {
-  const known = values.filter(value => value !== null && value !== undefined);
-  if (!known.length) return { n: 0, mean: null, median: null };
-  const sorted = Float64Array.from(known).sort(), at = (sorted.length - 1) / 2;
-  return { n: sorted.length, mean: sorted.reduce((sum, value) => sum + value, 0) / sorted.length, median: (sorted[Math.floor(at)] + sorted[Math.ceil(at)]) / 2 };
+const ladder = ['low', 'medium', 'high', 'xhigh', 'max'];
+const rung = level => { const at = ladder.indexOf(level); return at < 0 ? ladder.length : at; };
+export const inOrder = levels => [...levels].sort((a, b) => rung(a) - rung(b) || String(a).localeCompare(String(b)));
+export function byLevel(sessions) {
+  const found = Map.groupBy(sessions.filter(item => item.level !== null), item => item.level);
+  return inOrder(found.keys()).map(name => ({ name, sessions: found.get(name) }));
 }
 
-const rate = (n, value) => ({ n, mean: n ? value : null, median: null });
-const sum = (rows, column) => rows.reduce((total, index) => total + (column[index] ?? 0), 0);
-const each = name => s => spread(s.rows.map(index => s.data.requests[name][index]));
-const start = name => s => spread(s.starts.map(item => item[name]));
-const context = (r, index) => (r.input[index] === null || r.read[index] === null || r.write[index] === null ? null : r.input[index] + r.read[index] + r.write[index]);
-
-// Every measure, under the name `cc-insights compare` gives it, so that the page and the command can be read together.
-export const measures = [
-  { key: 'context', name: 'Context per request', compare: 'context tokens', unit: 'tokens', of: 'requests', value: s => spread(s.rows.map(index => context(s.data.requests, index))) },
-  { key: 'input', name: 'Uncached input per request', compare: 'uncached input tokens', unit: 'tokens', of: 'requests', value: each('input') },
-  { key: 'read', name: 'Cache read per request', compare: 'cache read tokens', unit: 'tokens', of: 'requests', value: each('read') },
-  { key: 'write', name: 'Cache written per request', compare: 'cache write tokens', unit: 'tokens', of: 'requests', value: each('write') },
-  { key: 'output', name: 'Output per request', compare: 'output tokens', unit: 'tokens', of: 'requests', value: each('output') },
-  { key: 'reasoning', name: 'Reasoning per request', compare: 'reasoning tokens', unit: 'tokens', of: 'requests', value: each('reasoning') },
-  { key: 'calls', name: 'Tool calls per request', compare: 'tool calls', unit: 'calls', of: 'requests', value: each('calls') },
-  { key: 'seconds', name: 'Response time', compare: 'response seconds', unit: 'seconds', of: 'requests', value: each('seconds') },
-  { key: 'cached', name: 'Context read from cache', compare: 'context read from cache', unit: 'percent', of: 'requests', value: s => {
-    const r = s.data.requests, known = s.rows.filter(index => context(r, index) !== null);
-    const whole = known.reduce((total, index) => total + context(r, index), 0);
-    return rate(known.length, whole ? 100 * sum(known, r.read) / whole : null);
-  } },
-  { key: 'speed', name: 'Output per second', compare: 'output tokens per second', unit: 'tokens', of: 'requests', value: s => {
-    const r = s.data.requests, timed = s.rows.filter(index => r.seconds[index] > 0 && r.output[index] !== null);
-    const seconds = sum(timed, r.seconds);
-    return rate(timed.length, seconds ? sum(timed, r.output) / seconds : null);
-  } },
-  { key: 'failed', name: 'Failed tool calls', compare: 'failed tool calls', unit: 'percent', of: 'tool calls', value: s => {
-    const resolved = sum(s.rows, s.data.requests.resolved);
-    return rate(resolved, resolved ? 100 * sum(s.rows, s.data.requests.failed) / resolved : null);
-  } },
-  { key: 'turn', name: 'Requests per finished turn', compare: 'requests per finished turn', unit: 'requests', of: 'turns', value: s => {
-    const turns = sum(s.rows, s.data.requests.ended);
-    return rate(turns, turns ? s.rows.length / turns : null);
-  } },
-  { key: 'largest', name: 'Largest context of a conversation', compare: 'largest context of a conversation', unit: 'tokens', of: 'conversations', value: s => {
-    const most = new Map(), r = s.data.requests;
-    for (const index of s.main) { const value = context(r, index); if (value !== null) most.set(r.conversation[index], Math.max(most.get(r.conversation[index]) ?? 0, value)); }
-    return spread([...most.values()]);
-  } },
-  { key: 'compacted', name: 'Context when compacted', compare: 'context tokens before an automatic compaction', unit: 'tokens', of: 'compactions', value: s => spread(s.compactions.map(item => item.before)) },
-  { key: 'kept', name: 'Context left after compaction', compare: 'context tokens after it', unit: 'tokens', of: 'compactions', value: s => spread(s.compactions.map(item => item.after)) },
-  { key: 'compactions', name: 'Compactions per 1,000 requests', compare: 'automatic compactions per 1,000 requests', unit: 'compactions', of: 'requests',
-    value: s => rate(s.main.length, s.main.length ? 1000 * s.compactions.length / s.main.length : null) },
-  { key: 'first', name: 'Context of the first request', compare: 'context tokens of the first request', unit: 'tokens', of: 'conversations', value: start('context') },
-  { key: 'system', name: 'System prompt', compare: 'system prompt characters', unit: 'characters', of: 'conversations', start: true, value: start('system') },
-  { key: 'tools', name: 'Tool definitions', compare: 'tool definition characters', unit: 'characters', of: 'conversations', start: true, value: start('tools') },
-  { key: 'instructions', name: 'Instruction files', compare: 'instruction file characters', unit: 'characters', of: 'conversations', start: true, value: start('instructions') },
-  { key: 'skills', name: 'Skill list', compare: 'skill list characters', unit: 'characters', of: 'conversations', start: true, value: start('skills') },
-  { key: 'servers', name: 'MCP server instructions', compare: 'mcp server instruction characters', unit: 'characters', of: 'conversations', start: true, value: start('servers') },
-  { key: 'deferred', name: 'Deferred tool list', compare: 'deferred tool list characters', unit: 'characters', of: 'conversations', start: true, value: start('deferred') },
-];
-export const measure = Object.fromEntries(measures.map(item => [item.key, item]));
-
-// The figure a measure is read by: the median where it has one, the rate where it has not.
-export const typical = side => side.median ?? side.mean;
-
-export function shift(item, earlier, recent) {
-  const a = item.value(earlier), b = item.value(recent);
-  const by = (x, y) => (x === null || y === null ? null : { by: y - x, percent: x === 0 ? null : 100 * (y - x) / x });
-  const before = typical(a), after = typical(b);
-  // Halving and doubling are the same distance; a move from or to nothing is the largest there is.
-  const distance = before === null || after === null ? -1 : before === after ? 0 : before === 0 || after === 0 ? Infinity : Math.abs(Math.log(after / before));
-  return { item, earlier: a, recent: b, mean: by(a.mean, b.mean), median: by(a.median, b.median), typical: by(before, after), distance, few: a.n < few || b.n < few };
-}
-
-// Where the work itself differed: the value of each kind whose share of the requests moved most, from ten points up.
-export function mix(data, earlier, recent) {
-  const share = (s, column) => {
-    const counts = new Map();
-    for (const index of s.rows) counts.set(data.requests[column][index], (counts.get(data.requests[column][index]) ?? 0) + 1);
-    return value => (s.rows.length ? (counts.get(value) ?? 0) / s.rows.length : 0);
-  };
-  return [['model', data.models], ['effort', data.efforts], ['project', data.projects]].flatMap(([column, names]) => {
-    const before = share(earlier, column), after = share(recent, column);
-    const moved = names.map((name, index) => ({ column, name, before: before(index), after: after(index) }))
-      .sort((a, b) => Math.abs(b.after - b.before) - Math.abs(a.after - a.before))[0];
-    return moved && earlier.rows.length && recent.rows.length && Math.abs(moved.after - moved.before) >= 0.1 ? [moved] : [];
+// Markers come and go with the days, and so does everything else. The sessions without one are therefore split where
+// the marked stretches begin and end, so that a marker stands beside the unmarked sessions of its own days.
+export function byExperiment(sessions, from, to) {
+  const spans = [...Map.groupBy(sessions.filter(item => item.experiment !== null && item.experiment !== 'none'), item => item.experiment)]
+    .map(([name, marked]) => ({ name, sessions: marked, from: Math.min(...marked.map(item => item.day)), to: Math.max(...marked.map(item => item.day)) }))
+    .sort((a, b) => a.from - b.from || a.to - b.to);
+  const stretches = [];
+  for (const span of spans) {
+    const open = stretches.at(-1);
+    if (open && span.from <= open.to + 1) { open.to = Math.max(open.to, span.to); open.marked.push(span); }
+    else stretches.push({ from: span.from, to: span.to, marked: [span] });
+  }
+  const none = (first, last) => ({ name: 'none', sessions: sessions.filter(item => item.experiment === 'none' && item.day >= first && item.day <= last) });
+  const groups = [none(from, (stretches[0]?.from ?? to + 1) - 1)];
+  stretches.forEach((stretch, at) => {
+    const before = groups.at(-1), beside = none(stretch.from, stretch.to), after = none(stretch.to + 1, (stretches[at + 1]?.from ?? to + 1) - 1);
+    const [against, where] = [[beside, 'same'], [before, 'before'], [after, 'after']].find(([group]) => group.sessions.length >= few) ?? [];
+    groups.push(...stretch.marked.map(({ name, sessions: marked }) => ({ name, sessions: marked, marker: true, against, where })), beside, after);
   });
+  return groups.filter(group => group.sessions.length);
+}
+
+// How one group of sessions lies against another. The middle sessions can differ while the groups overlap, so a
+// difference is clear only when the sessions themselves lie apart: how often a session of one is above a session of
+// the other, in units of what the numbers of sessions would scatter by themselves.
+export function difference(item, before, after) {
+  const a = known(before.sessions.map(session => session.values[item.key])), b = known(after.sessions.map(session => session.values[item.key]));
+  if (!a.length || !b.length) return null;
+  let above = 0;
+  for (const value of b) for (const other of a) above += value > other ? 1 : value === other ? 0.5 : 0;
+  const from = middle(a), to = middle(b), by = to - from, percent = from === 0 ? null : 100 * by / from;
+  const apart = (above / (a.length * b.length) - 0.5) * Math.sqrt(12 * a.length * b.length / (a.length + b.length + 1));
+  const enough = a.length >= few && b.length >= few, large = item.unit === 'percent' ? Math.abs(by) >= 1 : percent === null ? by !== 0 : Math.abs(percent) >= 10;
+  return { by, percent, apart, enough, clear: enough && large && Math.abs(apart) >= 2.6 && Math.sign(apart) === Math.sign(by) };
+}
+
+// The difference to name first: of the marked groups against theirs, of the periods, or of two levels.
+export function strongest(item, groups) {
+  const pairs = groups.some(group => group.against) ? groups.filter(group => group.against).map(group => [group.against, group])
+    : groups.some(group => group.marker) ? [] : groups.flatMap((group, at) => groups.slice(at + 1).map(other => [group, other]));
+  return pairs.map(([before, after]) => ({ before, after, ...difference(item, before, after) })).filter(pair => pair.by !== undefined)
+    .sort((x, y) => Number(y.clear) - Number(x.clear) || Number(y.enough) - Number(x.enough) || Math.abs(y.apart) - Math.abs(x.apart))[0] ?? null;
 }

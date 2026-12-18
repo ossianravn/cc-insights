@@ -1,3 +1,4 @@
+export const titles: Readonly<Record<string, string>>;
 export function count(value: number): string;
 export function plural(n: number, word: string): string;
 export function minus(text: string): string;

@@ -1,8 +1,8 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { measures as titled } from '../page/figures.mjs';
-import { around, byDay, compare, definitions, few, gather, period, versionsSeen, type Definition, type Filters, type Period } from './compare.mts';
+import { titles } from '../page/words.mjs';
+import { around, byDay, compare, definitions, few, filterNames, gather, period, versionsSeen, type Definition, type Filters, type Period } from './compare.mts';
 import { entries, type Entry } from './page.mts';
 import { changes, select, type Change } from './query.mts';
 
@@ -65,8 +65,7 @@ const list = (value: unknown, place: string) => {
 };
 
 // A measure goes by the name `compare` prints, or by the name the overview page and the report show.
-const titles = new Map<string, string>(titled.map((item: { compare: string; name: string }) => [item.compare, item.name]));
-const titleOf = (item: Definition) => titles.get(item.measure) ?? item.measure.replace(/^./, letter => letter.toUpperCase()).replace(/^Mcp/, 'MCP');
+const titleOf = (item: Definition) => titles[item.measure] ?? item.measure.replace(/^./, letter => letter.toUpperCase()).replace(/^Mcp/, 'MCP');
 function named(name: string, place: string): Definition {
   const found = definitions.find(item => [item.measure, titleOf(item)].some(known => known.toLowerCase() === name.trim().toLowerCase()));
   if (!found) throw new Error(`${place}: "${name}" is not a measure. The measures are: ${definitions.map(item => item.measure).join('; ')}.`);
@@ -79,7 +78,7 @@ const quoted = (value: string) => (/[\s"']/.test(value) ? JSON.stringify(value) 
 
 type Comparison = ReturnType<typeof compare>;
 function compared(db: DatabaseSync, value: unknown, place: string, made: Map<string, Comparison>): Pick<Finding, 'compare' | 'chart' | 'command'> {
-  const given = only(value, place, ['earlier', 'recent', 'around', 'days', 'model', 'effort', 'project', 'scope', 'measures', 'chart']);
+  const given = only(value, place, ['earlier', 'recent', 'around', 'days', ...filterNames, 'measures', 'chart']);
   const asked = list(given.measures, `${place}.measures`);
   if (!asked) throw new Error(`${place}.measures must name the measures to show.`);
   if ((given.around === undefined) === (given.earlier === undefined || given.recent === undefined)) throw new Error(`${place} takes "earlier" and "recent", or "around" with "days".`);
@@ -87,7 +86,7 @@ function compared(db: DatabaseSync, value: unknown, place: string, made: Map<str
     : around(words(given.around, `${place}.around`), Number(given.days ?? 7));
   if (earlier.from >= recent.from) throw new Error(`${place}: the earlier period must begin before the recent one.`);
   const filters: Filters = {};
-  for (const name of ['model', 'effort', 'project', 'scope'] as const) if (given[name] !== undefined) filters[name] = words(given[name], `${place}.${name}`);
+  for (const name of filterNames) if (given[name] !== undefined) filters[name] = words(given[name], `${place}.${name}`);
   const command = ['cc-insights compare', earlier.label, recent.label, ...Object.entries(filters).map(([name, held]) => `--${name} ${quoted(held)}`)].join(' ');
   // Several findings often rest on one comparison, and it is the slow part.
   const result = made.get(command) ?? compare(db, earlier, recent, filters);

@@ -10,6 +10,8 @@
 -- `request_id` on) rest on records Claude Code writes since October 2026 and are NULL before that.
 -- `context_tokens` is everything the request carried in: uncached input, cache read and cache write.
 -- `seconds` runs from the record of the request to the record of its finished response.
+-- `experiment` is an identifier Claude Code gives a session: 'none' where it recorded that there was none, NULL
+-- where it recorded nothing. No record says what an identifier stands for.
 CREATE TEMP VIEW requests AS
 SELECT log.message_id AS id,
        log.owner_session_id AS conversation,
@@ -44,11 +46,13 @@ SELECT log.message_id AS id,
        sent.cache,
        sent.thread,
        sent.kept_messages,
-       sent.other_settings
+       sent.other_settings,
+       CASE experiment.marker WHEN '' THEN 'none' ELSE experiment.marker END AS experiment
 FROM main.transcript_responses AS log
 LEFT JOIN main.response_details AS detail ON detail.message_id = log.message_id
 LEFT JOIN main.sent_requests AS sent ON sent.request_id = detail.request_id
 LEFT JOIN main.sent_beta_sets AS betas ON betas.id = sent.beta_set
+LEFT JOIN main.session_experiments AS experiment ON experiment.session_id = log.owner_session_id
 WHERE log.stop_reason IS NOT NULL;
 
 -- One row per tool call the model asked for. `outcome` is NULL while no result is recorded.
@@ -88,7 +92,8 @@ SELECT request.conversation AS id,
        group_concat(DISTINCT request.client_version ORDER BY request.client_version) AS client_versions,
        group_concat(DISTINCT request.model ORDER BY request.model) AS models,
        (SELECT count(*) FROM main.compactions AS compaction WHERE compaction.session_id = request.conversation) AS compactions,
-       cost.cost_usd
+       cost.cost_usd,
+       max(request.experiment) AS experiment
 FROM requests AS request
 LEFT JOIN main.session_costs AS cost ON cost.session_id = request.conversation
 GROUP BY request.conversation;

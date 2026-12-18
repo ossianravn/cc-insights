@@ -23,7 +23,7 @@ const shapes = {
 type Request = { context: [number, number, number]; output: number; seconds: number; calls?: { id: string; failed: boolean }[]; ends?: boolean; agent?: string; model?: string;
   // Claude Code cut the context down after this request: its own counts of tokens before and after.
   compacted?: [before: number, after: number] };
-type Conversation = { id: string; day: number; hour: number; project: string; shape: keyof typeof shapes; requests: Request[]; version?: string;
+type Conversation = { id: string; day: number; hour: number; project: string; shape: keyof typeof shapes; requests: Request[]; version?: string; experiment?: string;
   files?: Record<string, string>; skills?: string[]; servers?: Record<string, string> };
 
 // One conversation as Claude Code logs it: what it was set up with, then for each request the record of what was
@@ -31,6 +31,7 @@ type Conversation = { id: string; day: number; hour: number; project: string; sh
 function log(c: Conversation) {
   const start = at(c.day, c.hour), version = c.version ?? '2.1.0';
   let text = line({ type: 'api-request-shape', sessionId: c.id, shapeHash: c.shape, timestamp: start, version, shape: shapes[c.shape] });
+  if (c.experiment !== undefined) text += line({ type: 'atis-latch', atis: c.experiment, sessionId: c.id });
   if (c.files) text += line({ type: 'attachment', sessionId: c.id, timestamp: start, attachment: { type: 'instructions',
     files: Object.entries(c.files).map(([path, content]) => ({ path, type: 'Project', content })) } });
   if (c.skills) text += line({ type: 'attachment', sessionId: c.id, timestamp: start, attachment: { type: 'skill_listing', isInitial: true,
@@ -255,7 +256,7 @@ test('a new content that did not replace the one before it is a variant, not a g
 
 test('the overview page carries numbers without ids or wording, and its figures are those of compare', async t => {
   // A session that works from a folder inside alpha is still in alpha.
-  const work = workspace(t, [{ id: 'alpha-web', day: 3, hour: 12, project: 'C:/work/alpha/apps/web', shape: 'bbbbbbbbbbbbbbbb',
+  const work = workspace(t, [{ id: 'alpha-web', day: 3, hour: 12, project: 'C:/work/alpha/apps/web', shape: 'bbbbbbbbbbbbbbbb', experiment: '0123456789abcdef',
     requests: [{ context: [10, 900, 90], output: 70, seconds: 3, calls: [{ id: 'call-6', failed: true }], ends: true }] }]);
   const page = work.json(['page']);
   assert.equal(page.path, join(work.root, 'data', 'pages', 'overview.html'));
@@ -272,6 +273,8 @@ test('the overview page carries numbers without ids or wording, and its figures 
     resolved: [2, 1, 0, 0, 1, 1, 0, 0, 1], failed: [1, 0, 0, 0, 0, 0, 0, 0, 1] });
   assert.deepEqual(data.compactions, [{ day: 0, conversation: 0, before: 3000, after: 300 }, { day: 1, conversation: 2, before: 2000, after: 200 }, { day: 1, conversation: 2, before: 4000, after: 400 }]);
   assert.deepEqual(data.versions, [{ version: '2.1.0', day: 0 }]);
+  assert.deepEqual([data.conversations.experiment.map((place: number) => data.experiments[place]), data.conversations.client.map((place: number) => data.clients[place])],
+    [[null, null, null, '0123456789abcdef'], Array(4).fill('2.1.0')]);
   // Whose change each one is, and a name as a person would say it.
   assert.deepEqual(data.changes.filter((entry: any) => entry.day === 1).map((entry: any) => `${entry.side}: ${entry.kind} ${entry.name} ${entry.change}`).sort(), [
     'choice: model claude-haiku-5-5 first seen',
@@ -293,21 +296,53 @@ test('the overview page carries numbers without ids or wording, and its figures 
   assert.equal(parsed.status, 0, parsed.stderr);
   assert.match(html, /default-src 'none'/);
 
-  // Every figure of the page, worked out by its own code, is the one the command gives for the same filters.
-  const { filtered, gather, measures } = await import('../page/figures.mjs');
-  for (const filters of [{}, { project: 'C:/work/alpha' }, { project: 'C:/work' }, { model: 'claude-sonnet-5-5', project: 'C:/work/beta' }] as { model?: string; project?: string }[]) {
-    const named = Object.entries(filters).flatMap(([name, value]) => [`--${name}`, value]);
-    const command = work.json(['compare', '2026-11-02', '2026-11-03', ...named, '--no-scan']);
-    const days = filtered(data, filters), earlier = gather(data, days, 0, 0), recent = gather(data, days, 1, 1);
+  // Every value of a session, worked out by the page's own code, is the one the command gives for that session alone.
+  const { measures, sessionsOf } = await import('../page/figures.mjs');
+  const alone = { 'C:/work/beta': 'beta', 'C:/work/alpha/apps/web': 'web' };
+  for (const [project, name] of Object.entries(alone)) {
+    const command = work.json(['compare', '2026-11-02', '2026-11-03', '--project', name, '--model', 'claude-sonnet-5-5', '--effort', 'high', '--scope', 'main', '--no-scan']);
+    const { sessions } = sessionsOf(data, { project, model: 'claude-sonnet-5-5', level: 'high' }, 1);
+    assert.deepEqual(sessions.map(session => [session.day, session.requests, session.experiment]), [[1, command.recent.requests, name === 'web' ? '0123456789abcdef' : null]]);
     for (const item of measures) {
-      const wanted = command.measures.find((measure: any) => measure.measure === item.compare);
-      assert.deepEqual([item.value(earlier), item.value(recent)], [wanted.earlier, wanted.recent], `${item.compare} ${JSON.stringify(filters)}`);
+      const wanted = command.measures.find((measure: any) => measure.measure === item.compare).recent;
+      assert.equal(sessions[0]!.values[item.key], item.mean ? wanted.mean : wanted.median ?? wanted.mean, `${item.compare} in ${name}`);
     }
   }
+  // A folder holds the sessions beneath it, a session shorter than asked for is set aside, and one that used two models counts with each.
+  const counted = (filters: object, least?: number) => { const { sessions, short } = sessionsOf(data, filters, least); return [sessions.length, short.length]; };
+  assert.deepEqual([counted({ project: 'C:/work/alpha' }, 1), counted({}, 3), counted({}), counted({ model: 'claude-haiku-5-5' }, 1), counted({ levels: true }, 1)], [[3, 0], [2, 2], [0, 4], [0, 0], [4, 0]]);
+  assert.deepEqual(work.json(['compare', '2026-11-02', '2026-11-03', '--experiment', '0123456789abcdef', '--no-scan']).recent.requests, 1);
   // A folder is named by its path, with either slash, or by its name, and holds what is beneath it.
   const inProject = (name: string) => { const { earlier, recent } = work.json(['compare', '2026-11-02', '2026-11-03', '--project', name, '--no-scan']); return [earlier.requests, recent.requests]; };
   assert.deepEqual(['C:\\work\\alpha', 'alpha', 'web', 'C:/work'].map(inProject), [[4, 1], [4, 1], [0, 1], [4, 5]]);
   assert.equal(work.run(['compare', '2026-11-02', '2026-11-03', '--project', 'C:/work/alp', '--no-scan']).status, 1);
+});
+
+test('the page sets a marker beside the unmarked sessions of its own days, and names a difference only when the sessions lie apart', async () => {
+  const { byExperiment, byLevel, byPeriod, difference, measures, strongest } = await import('../page/figures.mjs');
+  const output = measures.find(item => item.key === 'output')!;
+  const session = (day: number, value: number | null, experiment: string | null = 'none', level = 'high') =>
+    ({ day, requests: 20, level, experiment, project: null, version: null, values: { output: value } });
+  const many = (days: number[], value: number, experiment?: string) => days.map((day, index) => session(day, value + index, experiment));
+  // Unmarked from day 0 to 9; marker a on 10 to 12, b on 13 and 14, with unmarked sessions between them; then unmarked; then c alone on 20.
+  const sessions = [...many([0, 2, 4, 6, 8, 9], 100), ...many([10, 10, 11, 12, 12], 200, 'a'), ...many([13, 13, 14, 14, 14], 100, 'b'), ...many([10, 11, 12, 13, 14], 101),
+    ...many([15, 16, 17], 100), ...many([20, 20, 20, 20, 20], 50, 'c'), session(12, 900, null)];
+  const groups = byExperiment(sessions, 0, 21);
+  assert.deepEqual(groups.map(group => [group.name, group.sessions.length, group.where, group.against && groups.indexOf(group.against)]),
+    [['none', 6, undefined, undefined], ['a', 5, 'same', 3], ['b', 5, 'same', 3], ['none', 5, undefined, undefined], ['none', 3, undefined, undefined], ['c', 5, undefined, undefined]]);
+  // Every session with a record is in one group, and one without is in none.
+  assert.equal(groups.reduce((total, group) => total + group.sessions.length, 0), sessions.length - 1);
+
+  // a lies wholly above its days, b among them; a pair of small groups is never clear.
+  assert.deepEqual([difference(output, groups[3]!, groups[1]!)!.clear, difference(output, groups[3]!, groups[2]!)!.clear], [true, false]);
+  assert.equal(strongest(output, groups)!.after.name, 'a');
+  const [before, since] = byPeriod(many([1, 1, 2, 2, 3, 3], 100).concat(many([3, 4, 4, 5], 300)), 3);
+  assert.deepEqual([before!.sessions.length, since!.sessions.length, difference(output, before!, since!)!.enough, difference(output, before!, since!)!.clear], [4, 6, false, false]);
+  // Levels stand in their own order, and the pair that lies furthest apart is named.
+  const levels = byLevel([...many([1, 2, 3, 4, 5], 300).map(item => ({ ...item, level: 'max' })), ...many([1, 2, 3, 4, 5], 100).map(item => ({ ...item, level: 'low' })), ...many([1, 2, 3, 4, 5], 101)]);
+  assert.deepEqual([levels.map(level => level.name), strongest(output, levels)!.after.name, strongest(output, levels)!.clear], [['low', 'high', 'max'], 'max', true]);
+  // Nothing to compare is no difference at all.
+  assert.equal(difference(output, { name: 'empty', sessions: [] }, levels[0]!), null);
 });
 
 // A client's project, with a plugin and a server named after it.

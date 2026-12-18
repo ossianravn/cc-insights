@@ -4,8 +4,8 @@ import { isObject } from './protocol.mts';
 import { metadataText } from './transcript-schema.mts';
 
 // What was sent with each request: the log's records of request settings, request shapes (system prompt and
-// tool definitions), the setup of a conversation, compaction and cost. Only names, settings, sizes and hashes
-// leave this file; the wording stays in the log and its archived copy.
+// tool definitions), the setup of a conversation, compaction, cost and the experiment marker of a session. Only
+// names, settings, sizes and hashes leave this file; the wording stays in the log and its archived copy.
 
 type Row = Record<string, unknown>;
 const hash = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 24);
@@ -50,7 +50,9 @@ export type SentCost = {
   kind: 'cost'; sessionId: string; costUsd: number; apiMs: number | null; toolMs: number | null; wallMs: number | null;
   linesAdded: number | null; linesRemoved: number | null; startedAt: number | null;
 };
-export type SentRecord = SentRequest | SentShape | SentSetup | SentCompaction | SentCost;
+// An identifier Claude Code gives a session, or an empty text when it gave none. What it stands for is not recorded.
+export type SentExperiment = { kind: 'experiment'; sessionId: string; marker: string };
+export type SentRecord = SentRequest | SentShape | SentSetup | SentCompaction | SentCost | SentExperiment;
 
 // What the response's own record adds: which request it answers, and the usage fields the ledger did not keep.
 export type ResponseDetails = {
@@ -215,6 +217,7 @@ export function parseSentRecord(row: Row): SentRecord | null {
       wallMs: count(row.totalDuration), linesAdded: count(row.totalLinesAdded), linesRemoved: count(row.totalLinesRemoved), startedAt: count(row.startTime),
     };
   }
+  if (row.type === 'atis-latch' && typeof row.atis === 'string' && row.atis.length <= 64) return { kind: 'experiment', sessionId, marker: row.atis };
   return null;
 }
 
@@ -253,6 +256,11 @@ export function sentWriter(db: DatabaseSync) {
     ON CONFLICT (session_id) DO UPDATE SET cost_usd = excluded.cost_usd, api_ms = excluded.api_ms, tool_ms = excluded.tool_ms,
       wall_ms = excluded.wall_ms, lines_added = excluded.lines_added, lines_removed = excluded.lines_removed, started_at = excluded.started_at
     WHERE excluded.cost_usd >= session_costs.cost_usd
+  `);
+  // A session writes its marker many times over. One that was ever given stands.
+  const putExperiment = db.prepare(`
+    INSERT INTO session_experiments (session_id, marker) VALUES (?, ?)
+    ON CONFLICT (session_id) DO UPDATE SET marker = excluded.marker WHERE session_experiments.marker = '' AND excluded.marker <> ''
   `);
   const putDetails = db.prepare(`
     INSERT INTO response_details (message_id, request_id, speed, service_tier, cache_write_1h, cache_write_5m, cache_requested)
@@ -302,6 +310,9 @@ export function sentWriter(db: DatabaseSync) {
         return;
       case 'cost':
         putCost.run(sent.sessionId, sent.costUsd, sent.apiMs, sent.toolMs, sent.wallMs, sent.linesAdded, sent.linesRemoved, sent.startedAt);
+        return;
+      case 'experiment':
+        putExperiment.run(sent.sessionId, sent.marker);
     }
   }
   function details(messageId: string, value: ResponseDetails) {
