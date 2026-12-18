@@ -101,12 +101,12 @@ export async function collect(db: DatabaseSync, dataFolder: string, budget = 60_
     const indexUntil = started + budget / 2;
     let requests = 0, problem: string | undefined, reread: { logs: number; pending: boolean } | undefined;
     try {
-      if (changed.length) requests = importHistory(db, changed, true, indexUntil).finalizedResponses;
+      if (changed.length) requests = importHistory(db, changed, true, indexUntil, renew).finalizedResponses;
       // A log read again only because the parser is newer holds nothing new about its session, so its
       // accounting is left as it is (as migrations 13, 14 and 17 require).
       if (upgraded.length) {
         renew();
-        importHistory(db, upgraded, false, indexUntil);
+        importHistory(db, upgraded, false, indexUntil, renew);
       }
       if (archiveEnabled(dataFolder)) {
         reread = await rereadGone(db, archiveFolder(dataFolder), new Set(logs.map(log => log.path)), indexUntil, renew);

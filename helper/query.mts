@@ -40,9 +40,13 @@ export function select(db: DatabaseSync, sql: string, limit = 200) {
 }
 
 // A date or a time as the user writes it, in this computer's time zone, as the views write times.
-function instant(value: string, name: string): string {
-  const at = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
+// A date is a day in this computer's time: as the start of a period its first moment, as the end the first
+// moment of the next day, so that `--since 2026-12-01 --until 2026-12-01` is that one day.
+function instant(value: string, name: string, end = false): string {
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const at = new Date(day ? `${value}T00:00:00` : value);
   if (Number.isNaN(at.getTime())) throw new Error(`${name} must be a date such as 2026-12-01.`);
+  if (day && end) at.setDate(at.getDate() + 1);
   return at.toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
@@ -58,7 +62,7 @@ export function changes(db: DatabaseSync, options: { since?: string; until?: str
   const records = db.prepare(`SELECT strftime('%Y-%m-%dT%H:%M:%SZ', min(observed_at) / 1000, 'unixepoch') AS first,
     strftime('%Y-%m-%dT%H:%M:%SZ', max(observed_at) / 1000, 'unixepoch') AS last, count(*) AS requests FROM main.sent_requests`).get()!;
   const since = options.since ? instant(options.since, '--since') : null;
-  const until = options.until ? instant(options.until, '--until') : null;
+  const until = options.until ? instant(options.until, '--until', true) : null;
   const kinds = options.kinds?.length ? options.kinds : null;
   const rows = db.prepare(`
     SELECT * FROM changes
@@ -79,9 +83,9 @@ export function changes(db: DatabaseSync, options: { since?: string; until?: str
 const sign = (n: number) => (n > 0 ? `+${n.toLocaleString('en-US')}` : n.toLocaleString('en-US'));
 const chars = (n: number | null) => (n === null ? '' : n.toLocaleString('en-US'));
 
-// The changes as lines to read, a day at a time, in this computer's time. Two things are folded so that the list
-// stays readable: the tools of one MCP server that arrive together, and a subject that changes several times
-// in a day (a memory index does).
+// The changes as lines to read, a day at a time, in this computer's time. Three things are folded so that the list
+// stays readable: the tools of one MCP server that arrive together, the skills of one plugin that do, and a
+// subject that changes several times in a day (a memory index does).
 export function changesText(result: ReturnType<typeof changes>): string {
   const lines: string[] = [];
   lines.push(`What was sent is recorded from ${result.recordsFrom ?? 'no date'} to ${result.recordsTo ?? 'no date'} (${result.requestsWithRecords.toLocaleString('en-US')} requests).`);
@@ -89,9 +93,12 @@ export function changesText(result: ReturnType<typeof changes>): string {
     const time = new Date(at);
     return `${String(time.getHours()).padStart(2, '0')}:${String(time.getMinutes()).padStart(2, '0')}`;
   };
+  // What a row arrives with: a tool's MCP server, a skill's plugin (the part of its name before the colon).
+  const family = (row: Change) => row.kind === 'tool' && row.origin !== 'built in' ? row.server
+    : row.kind === 'skill' && row.subject.includes(':') ? row.subject.slice(0, row.subject.indexOf(':')) : null;
   const groups = new Map<string, Change[]>();
   for (const row of result.changes) {
-    const key = row.kind === 'tool' && row.origin !== 'built in' ? `${row.day} ${clock(row.at)}|${row.server}|${row.change}`
+    const key = family(row) !== null ? `${row.day} ${clock(row.at)}|${row.kind}|${family(row)}|${row.change}`
       : row.change === 'changed' ? `${row.day}|${row.kind}|${row.subject}|${row.query_source}`
       : `${row.at}|${row.kind}|${row.subject}|${row.query_source}|${row.change}`;
     groups.set(key, [...(groups.get(key) ?? []), row]);
@@ -105,10 +112,11 @@ export function changesText(result: ReturnType<typeof changes>): string {
       : after !== null ? `${chars(after)} characters` : before !== null ? `was ${chars(before)} characters` : '';
     const subject = row.kind === 'system prompt' && row.query_source ? `${row.subject}  (${row.query_source})` : row.subject;
     let what: string;
-    if (rows.length > 1 && row.kind === 'tool' && row.origin !== 'built in') {
+    if (rows.length > 1 && row.kind === 'tool' && family(row) !== null) {
       const total = rows.reduce((sum, item) => sum + (item.size_after ?? 0) - (item.size_before ?? 0), 0);
       what = `${rows.length} tools of ${row.server}  ${row.change}  (${sign(total)} characters)`;
-    } else if (rows.length > 1) what = [subject, `changed ${rows.length} times`, sizes].filter(Boolean).join('  ');
+    } else if (rows.length > 1 && family(row) !== null) what = `${rows.length} skills of ${family(row)}  ${row.change}`;
+    else if (rows.length > 1) what = [subject, `changed ${rows.length} times`, sizes].filter(Boolean).join('  ');
     else if (row.kind === 'client version') what = `${row.subject}  first seen${row.before ? ` (after ${row.before})` : ''}`;
     else if (row.kind === 'request setting') what = `${row.subject} = ${row.after}  ${row.change}`;
     else what = [subject, row.change, sizes].filter(Boolean).join('  ');

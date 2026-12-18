@@ -187,6 +187,11 @@ test('changes lists what an update brought, in order, and what stopped being sen
     ['tool', 'OldTool', stamp(100).replace('.000Z', 'Z'), 260, 13]]);
 
   assert.deepEqual(work.json('cli.mts', ['changes', '--kind', 'tool', '--kind', 'skill']).counts, { skill: 2, tool: 7 });
+  // A date is a whole day in this computer's time, also as the end of a period.
+  const update = new Date(since.changes.find((row: any) => row.subject === '2.2.0').at);
+  const day = `${update.getFullYear()}-${String(update.getMonth() + 1).padStart(2, '0')}-${String(update.getDate()).padStart(2, '0')}`;
+  const thatDay = work.json('cli.mts', ['changes', '--since', day, '--until', day, '--kind', 'client version']);
+  assert.ok(thatDay.changes.some((row: any) => row.subject === '2.2.0'));
   const text = work.run('cli.mts', ['changes', '--since', justBefore, '--text']).stdout;
   assert.match(text, /tool\s+Bash {2}changed {2}\d+ → \d+ characters \(\+21\) {2}\[with 2\.2\.0, shape-diff aaaaaaaaaa bbbbbbbbbb\]/);
 });

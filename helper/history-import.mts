@@ -196,7 +196,9 @@ function discover(inputs: readonly string[], known: Set<string>) {
   return { paths: [...files].sort(), missing };
 }
 
-export function importHistory(db: DatabaseSync, paths: readonly string[], reconcileSources = true, deadline=Infinity) {
+// `beforeEach` runs before every log: the collector renews its lease there, since a long index would outlast it.
+export function importHistory(db: DatabaseSync, paths: readonly string[], reconcileSources = true, deadline=Infinity,
+    beforeEach?: () => void) {
   const known = new Set<string>();
   for (const row of db.prepare('SELECT path FROM ingestion_cursors').iterate()) {
     if (typeof row.path === 'string') known.add(row.path);
@@ -207,6 +209,7 @@ export function importHistory(db: DatabaseSync, paths: readonly string[], reconc
     committedBytes: 0, finalizedResponses: 0, invalidRows: 0 };
   for (const path of sources.paths) {
     if (Date.now()>=deadline) break;
+    beforeEach?.();
     let imported: ReturnType<typeof importFile>;
     try {
       imported = importFile(db, path, write,deadline);

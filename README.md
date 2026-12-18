@@ -81,13 +81,13 @@ The database holds names, sizes, hashes and times: the headings of the system pr
 
 Three commands answer from it. Each prints JSON, or readable lines with `--text`.
 
-- `node helper/cli.mts changes --since 2026-12-01` lists what changed, in order: a new client version, a section of the system prompt or a tool definition that was added, changed or is no longer sent, a new beta flag or setting, a changed instruction file, MCP server or skill. `--until <date>` ends the period and `--kind tool` (repeatable) narrows it.
+- `node helper/cli.mts changes --since 2026-12-01` lists what changed, in order: a new client version, a section of the system prompt or a tool definition that was added, changed or is no longer sent, a new beta flag or setting, a changed instruction file, MCP server or skill. `--until <date>` ends the period with that day, and `--kind tool` (repeatable) narrows it.
 - `node helper/cli.mts shape-diff <hash> <hash>` compares two request shapes: what was added, removed and resized, and for each changed part the lines that differ. The wording is read from the log or from its copy in the archive; with neither, the names and sizes remain. `changes --text` prints the two hashes beside each change.
 - `node helper/cli.mts sql "<select>"` runs one read-only query against the views `requests`, `tool_calls`, `conversations`, `days`, `shapes`, `shape_parts`, `setups` and `changes`. `node helper/cli.mts views` lists their columns. The views are the stable way in; the tables behind them can change between versions.
 
 A change is the first time something was sent, so everything in the first days of the records shows as new. A system prompt is followed per kind of request, because the main conversation and each kind of subagent have their own. "No longer sent" is said only of something that used to be sent as a rule and has been absent from at least 100 requests in at least 10 conversations.
 
-Upgrading to 0.10.0 needs no action. The logs are read once more for the new records, about 25 seconds per gigabyte, spread over the passes at the next session starts; `node helper/main.mts collect --all` does it in one go. A log that is already gone is read from its copy in the archive.
+Upgrading to 0.10.0 needs no action. The logs are read once more for the new records, about half a minute per gigabyte, spread over the passes at the next session starts; `node helper/main.mts collect --all` does it in one go. A log that is already gone is read from its copy in the archive.
 
 ## Add exact reasoning counts
 
