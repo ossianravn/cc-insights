@@ -1,0 +1,3 @@
+# The launcher for POSIX shells breaks with CRLF line endings: sh would pass the carriage return on.
+bin/cc-insights text eol=lf
+bin/cc-insights.cmd text eol=crlf

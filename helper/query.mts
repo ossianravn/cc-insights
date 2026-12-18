@@ -42,7 +42,7 @@ export function select(db: DatabaseSync, sql: string, limit = 200) {
 // A date or a time as the user writes it, in this computer's time zone, as the views write times.
 // A date is a day in this computer's time: as the start of a period its first moment, as the end the first
 // moment of the next day, so that `--since 2026-12-01 --until 2026-12-01` is that one day.
-function instant(value: string, name: string, end = false): string {
+export function instant(value: string, name: string, end = false): string {
   const day = /^\d{4}-\d{2}-\d{2}$/.test(value);
   const at = new Date(day ? `${value}T00:00:00` : value);
   if (Number.isNaN(at.getTime())) throw new Error(`${name} must be a date such as 2026-12-01.`);
@@ -55,7 +55,15 @@ export type Change = {
   size_before: number | null; size_after: number | null; client_version: string | null; query_source: string | null;
   origin: string | null; server: string | null; shape: string | null; shape_before: string | null;
   requests_since: number | null; conversations_since: number | null;
+  variant: number | null; also_sent: number | null; also_sent_smallest: number | null; also_sent_largest: number | null;
+  before_client_version: string | null;
 };
+
+// A new content that did not replace the one before it (see the view): the sizes are not a growth.
+const variant = (row: Change) => row.variant === 1;
+
+export const changeKinds = ['client version', 'model', 'request setting', 'beta flag', 'system prompt', 'tool', 'instruction file', 'mcp server', 'skill'];
+const toolKinds = { 'built-in tool': true, 'mcp or plugin tool': true };
 
 // What changed, in order. `kinds` narrows it ("tool", "system prompt", ...).
 export function changes(db: DatabaseSync, options: { since?: string; until?: string; kinds?: readonly string[] } = {}) {
@@ -63,13 +71,19 @@ export function changes(db: DatabaseSync, options: { since?: string; until?: str
     strftime('%Y-%m-%dT%H:%M:%SZ', max(observed_at) / 1000, 'unixepoch') AS last, count(*) AS requests FROM main.sent_requests`).get()!;
   const since = options.since ? instant(options.since, '--since') : null;
   const until = options.until ? instant(options.until, '--until', true) : null;
-  const kinds = options.kinds?.length ? options.kinds : null;
-  const rows = db.prepare(`
+  // The summary tells built-in tools from the tools of MCP servers and plugins, so both names narrow too.
+  const asked = options.kinds?.length ? options.kinds : null;
+  const unknown = asked?.find(kind => !changeKinds.includes(kind) && !(kind in toolKinds));
+  if (unknown !== undefined) throw new Error(`"${unknown}" is not a kind of change. The kinds: ${[...changeKinds, ...Object.keys(toolKinds)].join(', ')}.`);
+  const kinds = asked ? [...new Set(asked.map(kind => (kind in toolKinds ? 'tool' : kind)))] : null;
+  const wanted = (row: Change) => !asked || row.kind !== 'tool' || asked.includes('tool')
+    || asked.includes(row.origin === 'built in' ? 'built-in tool' : 'mcp or plugin tool');
+  const rows = (db.prepare(`
     SELECT * FROM changes
     WHERE at IS NOT NULL AND (?1 IS NULL OR at >= ?1) AND (?2 IS NULL OR at < ?2)
       AND (?3 IS NULL OR kind IN (SELECT value FROM json_each(?3)))
     ORDER BY at, kind, subject, change
-  `).all(since, until, kinds ? JSON.stringify(kinds) : null) as Change[];
+  `).all(since, until, kinds ? JSON.stringify(kinds) : null) as Change[]).filter(wanted);
   const counts: Record<string, number> = {};
   for (const row of rows) counts[row.kind] = (counts[row.kind] ?? 0) + 1;
   return {
@@ -98,8 +112,8 @@ export function changesText(result: ReturnType<typeof changes>): string {
     : row.kind === 'skill' && row.subject.includes(':') ? row.subject.slice(0, row.subject.indexOf(':')) : null;
   const groups = new Map<string, Change[]>();
   for (const row of result.changes) {
-    const key = family(row) !== null ? `${row.day} ${clock(row.at)}|${row.kind}|${family(row)}|${row.change}`
-      : row.change === 'changed' ? `${row.day}|${row.kind}|${row.subject}|${row.query_source}`
+    const key = family(row) !== null ? `${row.day} ${clock(row.at)}|${row.kind}|${family(row)}|${row.change}|${variant(row)}`
+      : row.change === 'changed' ? `${row.day}|${row.kind}|${row.subject}|${row.query_source}|${variant(row)}`
       : `${row.at}|${row.kind}|${row.subject}|${row.query_source}|${row.change}`;
     groups.set(key, [...(groups.get(key) ?? []), row]);
   }
@@ -112,7 +126,19 @@ export function changesText(result: ReturnType<typeof changes>): string {
       : after !== null ? `${chars(after)} characters` : before !== null ? `was ${chars(before)} characters` : '';
     const subject = row.kind === 'system prompt' && row.query_source ? `${row.subject}  (${row.query_source})` : row.subject;
     let what: string;
-    if (rows.length > 1 && row.kind === 'tool' && family(row) !== null) {
+    const span = (low: number, high: number) => (low === high ? chars(low) : `${chars(low)}–${chars(high)}`);
+    if (variant(row)) {
+      // Sizes side by side, with no arrow: the new content did not grow out of the one first sent before it.
+      const news = rows.flatMap(item => item.size_after ?? []);
+      const still = rows.filter(item => (item.also_sent ?? 0) > 0);
+      const others = Math.max(0, ...still.map(item => item.also_sent!));
+      const folded = rows.length > 1 && family(row) !== null;
+      what = folded ? `${rows.length} tools of ${row.server}  new variants`
+        : [subject, rows.length > 1 ? `${rows.length} new variants` : 'new variant', `${span(Math.min(...news), Math.max(...news))} characters`].join('  ');
+      what += !still.length ? `  (beside ${row.before_client_version}, which first sent the content before it)`
+        : `  (${row.client_version} went on sending ${others} earlier ${others === 1 ? 'content' : 'contents'} of ${folded ? 'them' : 'it'}` +
+          `${folded ? '' : `: ${span(Math.min(...still.map(item => item.also_sent_smallest!)), Math.max(...still.map(item => item.also_sent_largest!)))} characters`})`;
+    } else if (rows.length > 1 && row.kind === 'tool' && family(row) !== null) {
       const total = rows.reduce((sum, item) => sum + (item.size_after ?? 0) - (item.size_before ?? 0), 0);
       what = `${rows.length} tools of ${row.server}  ${row.change}  (${sign(total)} characters)`;
     } else if (rows.length > 1 && family(row) !== null) what = `${rows.length} skills of ${family(row)}  ${row.change}`;
@@ -124,7 +150,7 @@ export function changesText(result: ReturnType<typeof changes>): string {
       what += `  (absent from the ${row.requests_since.toLocaleString('en-US')} requests in ${row.conversations_since} conversations since)`;
     }
     const tail = [row.client_version && row.kind !== 'client version' ? `with ${row.client_version}` : '',
-      rows.length === 1 && row.shape_before && row.shape ? `shape-diff ${row.shape_before.slice(0, 10)} ${row.shape.slice(0, 10)}` : ''].filter(Boolean).join(', ');
+      rows.length === 1 && !variant(row) && row.shape_before && row.shape ? `shape-diff ${row.shape_before.slice(0, 10)} ${row.shape.slice(0, 10)}` : ''].filter(Boolean).join(', ');
     lines.push(`  ${clock(row.at)}  ${row.kind.padEnd(16)} ${what}${tail ? `  [${tail}]` : ''}`);
   }
   if (!result.changes.length) lines.push('', 'Nothing changed in this period.');
@@ -299,6 +325,103 @@ export function shapeDiffText(diff: Awaited<ReturnType<typeof shapeDiff>>): stri
     for (const line of part.wording ?? []) lines.push(`    ${line}`);
   }
   if (diff.wording !== 'yes' && diff.wording !== 'not asked for') lines.push(diff.wording);
+  return lines.join('\n');
+}
+
+// The changes counted per day, for a first look at a long period: which days brought a new client version and
+// how much else moved. Tools are counted apart by where they come from, since a built-in tool changes with
+// Claude Code and an MCP or plugin tool with the user's setup.
+export function changesSummary(result: ReturnType<typeof changes>) {
+  const days = new Map<string, { day: string; clientVersions: string[]; counts: Record<string, Record<string, number>> }>();
+  for (const row of result.changes) {
+    const entry = days.get(row.day) ?? { day: row.day, clientVersions: [], counts: {} };
+    days.set(row.day, entry);
+    if (row.kind === 'client version') { entry.clientVersions.push(row.subject); continue; }
+    const kind = row.kind === 'tool' ? (row.origin === 'built in' ? 'built-in tool' : 'mcp or plugin tool') : row.kind;
+    const change = row.change === 'first sent' || row.change === 'first seen' ? 'new' : variant(row) ? 'new variant' : row.change;
+    (entry.counts[kind] ??= {})[change] = (entry.counts[kind]![change] ?? 0) + 1;
+  }
+  return { since: result.since, until: result.until, recordsFrom: result.recordsFrom, recordsTo: result.recordsTo,
+    requestsWithRecords: result.requestsWithRecords, days: [...days.values()] };
+}
+
+export function changesSummaryText(summary: ReturnType<typeof changesSummary>): string {
+  const lines = [`What was sent is recorded from ${summary.recordsFrom ?? 'no date'} to ${summary.recordsTo ?? 'no date'} (${summary.requestsWithRecords.toLocaleString('en-US')} requests).`, ''];
+  const order = ['system prompt', 'built-in tool', 'beta flag', 'request setting', 'model', 'mcp or plugin tool', 'mcp server', 'skill', 'instruction file'];
+  for (const entry of summary.days) {
+    const parts = entry.clientVersions.length ? [`client version ${entry.clientVersions.join(', ')}`] : [];
+    for (const kind of [...order, ...Object.keys(entry.counts).filter(kind => !order.includes(kind))]) {
+      const counts = entry.counts[kind];
+      if (counts) parts.push(`${kind}: ${Object.entries(counts).map(([change, n]) => `${n} ${change}`).join(', ')}`);
+    }
+    lines.push(`${entry.day}  ${parts.join(' · ')}`);
+  }
+  if (!summary.days.length) lines.push('Nothing changed in this period.');
+  return lines.join('\n');
+}
+
+// One request with what was sent to get it, its tool calls, and the requests before and after it in the same
+// conversation and agent. The id is the response's id or the request's, or the start of one.
+export function request(db: DatabaseSync, id: string) {
+  const exact = db.prepare('SELECT * FROM requests WHERE id = ?').all(id);
+  const byRequest = exact.length ? exact : db.prepare('SELECT * FROM requests WHERE request_id = ?').all(id);
+  const found = byRequest.length || id.length < 8 ? byRequest
+    : db.prepare('SELECT * FROM requests WHERE substr(id, 1, ?2) = ?1 OR substr(request_id, 1, ?2) = ?1 LIMIT 3').all(id, id.length);
+  if (!found.length) throw new Error(`No request has the id ${id}.`);
+  if (found.length > 1) throw new Error(`More than one request starts with ${id}: ${found.map(row => row.id).join(', ')}.`);
+  const row = found[0]! as { id: string; conversation: string; agent: string | null; shape: string | null; request_id: string | null } & Record<string, string | number | null>;
+  const shape = row.shape === null ? null
+    : db.prepare('SELECT hash, at AS first_sent, client_version, system_blocks, system_size, tool_count, tools_size FROM shapes WHERE hash = ?').get(row.shape) ?? null;
+  const toolCalls = db.prepare('SELECT name, origin, input_size, result_size, outcome FROM tool_calls WHERE request = ?').all(row.id);
+  const thread = db.prepare(`
+    SELECT request.id, request.at, request.context_tokens, request.output_tokens, request.tool_calls, request.seconds, request.stop_reason, request.shape
+    FROM requests AS request JOIN main.transcript_responses AS log ON log.message_id = request.id
+    WHERE request.conversation = ? AND request.agent IS ? ORDER BY log.observed_at, log.id
+  `).all(row.conversation, row.agent);
+  const index = thread.findIndex(item => item.id === row.id);
+  const previous = thread[index - 1];
+  return {
+    request: row, shape, toolCalls,
+    position: { number: index + 1, of: thread.length, in: row.agent === null ? 'the main agent of its conversation' : 'its subagent' },
+    // A request whose shape differs from the one before it is where a change in what is sent shows.
+    shapeDiffersFromTheRequestBefore: previous && previous.shape !== null && row.shape !== null ? previous.shape !== row.shape : null,
+    before: thread.slice(Math.max(0, index - 2), index), after: thread.slice(index + 1, index + 3),
+  };
+}
+
+export function requestText(result: ReturnType<typeof request>): string {
+  const row = result.request;
+  const n = (value: unknown) => (typeof value === 'number' ? value.toLocaleString('en-US') : 'not recorded');
+  const lines = [
+    `Request ${row.id}  ${row.at}  (number ${result.position.number} of ${result.position.of} in ${result.position.in})`,
+    `  conversation  ${row.conversation}${row.agent === null ? '' : `  agent ${row.agent}`}`,
+    `  project       ${row.project ?? 'not recorded'}`,
+    `  client        ${row.client_version ?? 'not recorded'}${row.query_source === null ? '' : `, kind of request ${row.query_source}`}`,
+    `  model         ${row.model}, effort ${row.effort ?? 'not recorded'}${row.max_tokens === null ? '' : `, at most ${n(row.max_tokens)} output tokens`}`,
+    `  tokens        context ${n(row.context_tokens)} (uncached ${n(row.input_tokens)}, cache read ${n(row.cache_read_tokens)}, cache write ${n(row.cache_write_tokens)}), ` +
+      `output ${n(row.output_tokens)} (reasoning ${n(row.reasoning_tokens)})`,
+    `  response      ${row.seconds === null ? 'time not recorded' : `${row.seconds} s`}, ended with ${row.stop_reason}${row.speed === null ? '' : `, speed ${row.speed}`}${row.service_tier === null ? '' : `, tier ${row.service_tier}`}`,
+  ];
+  if (row.request_id === null) lines.push('  what was sent is not recorded for this request (Claude Code writes those records since October 2026)');
+  else {
+    for (const [label, key] of [['thinking', 'thinking'], ['context', 'context_management'], ['beta flags', 'betas'], ['cache marks', 'cache'], ['other', 'other_settings']] as const) {
+      if (row[key] !== null) lines.push(`  ${label.padEnd(13)} ${String(row[key]).slice(0, 300)}`);
+    }
+  }
+  if (result.shape) {
+    const shape = result.shape;
+    lines.push(`  shape         ${String(shape.hash).slice(0, 10)}: system prompt ${n(shape.system_size)} characters, ${n(shape.tool_count)} tools in ${n(shape.tools_size)} characters ` +
+      `(first sent ${shape.first_sent} with ${shape.client_version})` +
+      (result.shapeDiffersFromTheRequestBefore && result.before.length ? `; differs from the request before: shape-diff ${String(result.before.at(-1)!.shape).slice(0, 10)} ${String(shape.hash).slice(0, 10)}` : ''));
+  }
+  lines.push(`  tool calls    ${result.toolCalls.length || 'none'}`);
+  for (const call of result.toolCalls) {
+    lines.push(`    ${call.name} (${call.origin})  input ${n(call.input_size)} characters, result ${n(call.result_size)} characters, ${call.outcome ?? 'no result recorded'}`);
+  }
+  const near = (item: Record<string, unknown>) => `    ${item.at}  ${item.id}  context ${n(item.context_tokens)}, output ${n(item.output_tokens)}, ` +
+    `tool calls ${item.tool_calls}${item.seconds === null ? '' : `, ${item.seconds} s`}, ${item.stop_reason}`;
+  if (result.before.length) lines.push('  before', ...result.before.map(near));
+  if (result.after.length) lines.push('  after', ...result.after.map(near));
   return lines.join('\n');
 }
 

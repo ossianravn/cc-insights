@@ -1,27 +1,52 @@
+import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { setArchive } from './archive.mts';
+import { collect, waitingLogs } from './collect.mts';
+import { around, compare, compareText, period, type Filters } from './compare.mts';
 import { databasePath, openLedger } from './ledger.mts';
-import { changes, changesText, describeViews, select, shapeDiff, shapeDiffText, tableText, withViews } from './query.mts';
+import {
+  changes, changesSummary, changesSummaryText, changesText, describeViews, request, requestText, select, shapeDiff,
+  shapeDiffText, tableText, withViews,
+} from './query.mts';
+import { status, statusText } from './status.mts';
 
-// The questions asked of the ledger. Every verb prints JSON, and a table or plain lines with --text.
-// This is the script the `cc-insights` command will run; until that command exists it is run by path:
-//   node helper/cli.mts changes --since 2026-12-01 [--until <date>] [--kind tool] [--text]
-//   node helper/cli.mts shape-diff <hash> <hash> [--no-wording] [--text]
-//   node helper/cli.mts sql "<select>" [--limit 200] [--text]
-//   node helper/cli.mts views
+// The `cc-insights` command. The launchers in bin/ start this script; it holds every question that is asked
+// of the ledger. Every verb prints JSON, and lines to read with --text.
 
-const usage = `Usage:
-  changes [--since <date>] [--until <date>] [--kind <kind>]... [--text]
-  shape-diff <hash> <hash> [--no-wording] [--text]
-  sql "<select>" [--limit <rows>] [--text]
-  views [--text]`;
+const usage = `cc-insights: what Claude Code sent and got back, from its own logs. Every verb prints JSON; add --text for lines to read.
+
+  status                                    what the answers rest on: period, logs read, archive, last pass, problems
+  scan [--all]                              read the logs now (--all: until nothing is left)
+  changes [--since <date>] [--until <date>] [--kind <kind>]... [--summary]
+                                            what changed, in order; --summary counts per day
+                                            kinds: "client version", model, "request setting", "beta flag",
+                                            "system prompt", tool, "instruction file", "mcp server", skill
+  compare <earlier> <recent> [--model <m>] [--effort <e>] [--project <p>] [--scope main|subagent]
+  compare --around <date> [--days 7] [the same filters]
+                                            two periods on a fixed set of measures, with medians and counts;
+                                            a period is a day or first..last: 2026-12-01..2026-12-07
+  shape-diff <hash> <hash> [--no-wording]   two request shapes: added, removed, resized, and the changed lines
+  request <id>                              one request: settings, shape, tool calls, the requests around it
+  sql "<select>" [--limit <rows>]           one read-only query against the views
+  sql --file <path> | sql -                 the same, read from a file or from standard input: use one of these in
+                                            PowerShell when the query holds % or double quotes, which cmd changes
+  views                                     the views and their columns
+  archive on|off|images keep|images leave-out
+                                            whether copies of the logs are kept, with or without embedded files
+
+Dates are days in this computer's time (2026-12-01). The logs are read first when the last pass is more than
+ten minutes old; --no-scan skips that.`;
+
+const valued = ['--since', '--until', '--kind', '--limit', '--file', '--model', '--effort', '--project', '--scope', '--around', '--days'];
+const verbs = ['status', 'scan', 'changes', 'compare', 'shape-diff', 'request', 'sql', 'views', 'archive'];
 
 function parse(args: readonly string[]) {
   const words: string[] = [], flags = new Set<string>(), values = new Map<string, string[]>();
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!;
-    if (['--since', '--until', '--kind', '--limit'].includes(arg)) {
+    if (valued.includes(arg)) {
       const value = args[index += 1];
-      if (value === undefined) throw new Error(`${arg} needs a value.\n${usage}`);
+      if (value === undefined) throw new Error(`${arg} needs a value.`);
       values.set(arg, [...(values.get(arg) ?? []), value]);
     } else if (arg.startsWith('--')) flags.add(arg);
     else words.push(arg);
@@ -29,26 +54,95 @@ function parse(args: readonly string[]) {
   return { words, flags, values };
 }
 
+// How old the last pass may be before a question has the logs read first.
+const fresh = 600_000;
+
 async function main([verb, ...rest]: string[]) {
+  if (!verb || verb === 'help' || verb === '--help' || verb === '-h') { process.stdout.write(usage + '\n'); return; }
+  if (!verbs.includes(verb)) throw new Error(`"${verb}" is not a verb of cc-insights.\n\n${usage}`);
   const { words, flags, values } = parse(rest);
   const text = flags.has('--text');
+  const one = (name: string) => values.get(name)?.[0];
   const print = (value: unknown, plain: () => string) => process.stdout.write((text ? plain() : JSON.stringify(value, null, 2)) + '\n');
-  if (!verb || !['changes', 'shape-diff', 'sql', 'views'].includes(verb)) throw new Error(usage);
-  const path = databasePath();
+  const path = databasePath(), folder = dirname(path);
+
+  if (verb === 'archive') {
+    const setting = words.join(' ');
+    if (!['on', 'off', 'images keep', 'images leave-out'].includes(setting)) throw new Error('archive takes on, off, images keep or images leave-out. "cc-insights status" shows the archive.');
+    const result = setArchive(folder, words[0] === 'images' ? { images: words[1] as 'keep' | 'leave-out' } : { archive: setting === 'on' });
+    print(result, () => `The archive is ${result.archive ? 'on' : 'off'}; embedded files are ${result.images === 'keep' ? 'kept' : 'left out'}.`);
+    return;
+  }
+
+  // Reading the logs needs a connection that may write; the questions get one that may not.
+  let waiting: ReturnType<typeof waitingLogs> | null = null;
+  const writer = openLedger(path);
+  try {
+    if (verb === 'scan') {
+      const result = await collect(writer, folder, flags.has('--all') ? Infinity : 60_000, 'command');
+      print(result, () => {
+        if (!result.ran) return 'Another pass is running; nothing was started.';
+        const done = result as Record<string, any>;
+        if (done.error) return `The pass failed: ${done.error}`;
+        const copied = done.archive ? done.archive.new + done.archive.grown + done.archive.rewritten : null;
+        return `Read the logs in ${(done.elapsed / 1000).toFixed(1)} s. Logs indexed: ${done.index.logs}. Requests added: ${done.index.requests}.` +
+          (done.index.readAgain ? ` Logs read again: ${done.index.readAgain}.` : '') + (done.index.problem ? ` Problem: ${done.index.problem}.` : '') +
+          (copied === null ? ' The archive is off.' : ` Logs copied into the archive: ${copied}.${done.archive.pending ? ' More to copy: run "cc-insights scan --all".' : ''}`);
+      });
+      return;
+    }
+    if (!flags.has('--no-scan')) {
+      const last = writer.prepare('SELECT max(ended_at) AS at FROM collector_runs').get()?.at;
+      if (typeof last !== 'number' || Date.now() - last > fresh) {
+        try {
+          const pass = await collect(writer, folder, 20_000, 'command') as Record<string, any>;
+          if (pass.ran && pass.elapsed >= 19_000) process.stderr.write('Note: the logs are not read to the end yet. "cc-insights scan --all" reads the rest.\n');
+        } catch (error) {
+          process.stderr.write(`Note: the logs could not be read just now (${String(error instanceof Error ? error.message : error).slice(0, 120)}). The answer rests on the last pass.\n`);
+        }
+      }
+    }
+    if (verb === 'status') { try { waiting = waitingLogs(writer); } catch { /* shown as not known */ } }
+  } finally {
+    writer.close();
+  }
+
   const db = withViews(openLedger(path));
   try {
-    if (verb === 'changes') {
-      const result = changes(db, { since: values.get('--since')?.[0], until: values.get('--until')?.[0], kinds: values.get('--kind') });
-      print(result, () => changesText(result));
+    if (verb === 'status') {
+      const result = status(db, path, folder, waiting);
+      print(result, () => statusText(result));
+    } else if (verb === 'changes') {
+      const result = changes(db, { since: one('--since'), until: one('--until'), kinds: values.get('--kind') });
+      if (flags.has('--summary')) { const summary = changesSummary(result); print(summary, () => changesSummaryText(summary)); }
+      else print(result, () => changesText(result));
+    } else if (verb === 'compare') {
+      const date = one('--around');
+      if (date ? words.length !== 0 : words.length !== 2) throw new Error('compare takes two periods, or --around <date>.\n  cc-insights compare 2026-12-01..2026-12-07 2026-12-08..2026-12-14\n  cc-insights compare --around 2026-12-08 --days 7');
+      const [earlier, recent] = date ? around(date, Number(one('--days') ?? 7)) : [period(words[0]!), period(words[1]!)];
+      const filters: Filters = {};
+      for (const name of ['model', 'effort', 'project', 'scope'] as const) { const value = one(`--${name}`); if (value !== undefined) filters[name] = value; }
+      const result = compare(db, earlier, recent, filters);
+      print(result, () => compareText(result));
     } else if (verb === 'shape-diff') {
-      if (words.length !== 2) throw new Error(usage);
-      const result = await shapeDiff(db, dirname(path), words[0]!, words[1]!, { wording: !flags.has('--no-wording') });
+      if (words.length !== 2) throw new Error('shape-diff takes two shape hashes, as "cc-insights changes --text" prints them.');
+      const result = await shapeDiff(db, folder, words[0]!, words[1]!, { wording: !flags.has('--no-wording') });
       print(result, () => shapeDiffText(result));
+    } else if (verb === 'request') {
+      if (words.length !== 1) throw new Error('request takes one id: the id column of the requests view.');
+      const result = request(db, words[0]!);
+      print(result, () => requestText(result));
     } else if (verb === 'sql') {
-      if (words.length !== 1) throw new Error(usage);
-      const limit = Number(values.get('--limit')?.[0] ?? 200);
+      // A statement can also come from a file or from standard input ("-"), because the Windows launcher for
+      // PowerShell hands arguments through cmd, which fills in %NAME% and drops double quotes.
+      const file = one('--file');
+      if (file === undefined ? words.length !== 1 : words.length !== 0) {
+        throw new Error('sql takes one SELECT statement in quotes, or --file <path>, or - to read it from standard input. "cc-insights views --text" lists what there is to select from.');
+      }
+      const statement = file !== undefined ? readFileSync(file, 'utf8') : words[0] === '-' ? readFileSync(0, 'utf8') : words[0]!;
+      const limit = Number(one('--limit') ?? 200);
       if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('--limit must be a whole number of rows.');
-      const result = select(db, words[0]!, limit);
+      const result = select(db, statement, limit);
       print(result, () => tableText(result.rows) + (result.more ? `\nMore rows than the limit of ${limit}.` : ''));
     } else {
       const result = describeViews(db);

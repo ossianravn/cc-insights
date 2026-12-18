@@ -126,7 +126,7 @@ async function main([operation, operand, ...args]: string[]) {
     } else if (operation === 'collect') {
       // `--all` works until nothing is left; otherwise a pass stops after a minute and the next one goes on.
       const flags = [operand, ...args];
-      const result = await collect(db, dirname(path), flags.includes('--all') ? Infinity : 60_000);
+      const result = await collect(db, dirname(path), flags.includes('--all') ? Infinity : 60_000, flags.includes('--quiet') ? 'hook' : 'by hand');
       // A session-start hook's output would be added to the conversation, so the hook asks for none.
       if (!flags.includes('--quiet')) writeJson(result);
     } else if (operation === 'archive') {

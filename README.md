@@ -17,6 +17,39 @@ Restart Claude Code or open a new local Desktop Code session in any project. Run
 
 Make `node` available to the Claude Code process. If the launcher uses a different path, set `CC_INSIGHTS_NODE` to the absolute path of the Node executable in the environment that launches it. [Node.js SQLite API](https://nodejs.org/download/release/latest-v24.x/docs/api/sqlite.html)
 
+## Ask what changed
+
+From 0.11.0 the plugin brings a command, `cc-insights`, and a skill that uses it. Start a new session after updating: Claude Code puts the command on the agent's path while the plugin is enabled.
+
+Ask in plain words, in any project:
+
+> Claude Code feels like it fills up its context faster than two weeks ago. Did something change?
+
+The `investigate` skill has the agent do four things: check what the answer rests on, read what changed in the period (client versions, system prompt, tool definitions, request settings, and your own setup), compare the two periods on the same kind of work, and answer with the figures. The answer says which differences are recorded and which are inferred. It does not judge whether answers got better or worse: the logs hold counts, sizes and times. `/cc-insights:investigate` starts it by name.
+
+The command also runs by hand: `bin/cc-insights` in the plugin's folder (`bin\cc-insights.cmd` in PowerShell). Every verb prints JSON, and lines to read with `--text`.
+
+| Verb | What it does |
+| --- | --- |
+| `status` | What the answers rest on: the period covered, logs read, the archive, the last pass, and anything that needs attention |
+| `scan [--all]` | Read the logs now |
+| `changes [--since <date>] [--until <date>] [--kind <kind>] [--summary]` | What changed, in order; `--summary` counts per day |
+| `compare <earlier> <recent>` or `compare --around <date> [--days 7]` | Two periods on a fixed set of measures, each with mean, median and the number of requests or conversations behind it. Filters: `--model`, `--effort`, `--project`, `--scope main\|subagent` |
+| `shape-diff <hash> <hash>` | Two request shapes: what was added, removed and resized, and the changed lines |
+| `request <id>` | One request with its settings, shape, tool calls and the requests around it |
+| `sql "<select>"` | One read-only query against the views; `views` lists them |
+| `archive on\|off\|images keep\|images leave-out` | Whether copies of the logs are kept, with or without embedded files |
+
+A period is a day or a first and a last day: `2026-12-01..2026-12-07`. Days follow your computer's time zone.
+
+`compare` measures, per request: context, uncached input, cache read, cache write, output and reasoning tokens, tool calls and response seconds. As rates: the share of context read from cache, output tokens per second, failed tool calls, and requests per finished turn. For the context limit: the largest context each conversation reached, the context before and after each automatic compaction, and compactions per 1,000 requests. Per conversation that began in the period: the context of its first request, and the size of what it started with (system prompt, tool definitions, instruction files, skill list, MCP server instructions, deferred tool list). It also shows the mix of each period by model, effort, project, main agent or subagent and client version, and says where the periods differ, because a difference between two weeks is often a difference in what you were doing.
+
+Three things to know:
+
+- A question has the logs read first when the last pass is more than ten minutes old. `--no-scan` skips that.
+- The command needs Node.js 24 or later on the path, like the rest of the plugin, and says so when it is missing or older.
+- In PowerShell the command is started through `cmd`, which fills in `%NAME%` and drops double quotes inside an argument. Give such a query with `sql --file <path>` or pipe it to `sql -`. Bash passes arguments as written.
+
 ## Use the pane
 
 **Explore** compares the last 30 calendar days with the preceding 30. The first selection uses your busiest recent model and its most common known thinking level. Use **Filters** to focus on a project, source or agent. **View supporting requests** lists both sets of requests. **Measurement coverage** shows how many requests recorded each measure and opens the requests behind each average.
@@ -79,11 +112,11 @@ From 0.10.0, the database also records what Claude Code sent with each request, 
 
 The database holds names, sizes, hashes and times: the headings of the system prompt's sections, tool names, the paths of instruction files, skill and server names. It holds none of their wording.
 
-Three commands answer from it. Each prints JSON, or readable lines with `--text`.
+Three verbs of the `cc-insights` command (see "Ask what changed" above) answer from it.
 
-- `node helper/cli.mts changes --since 2026-12-01` lists what changed, in order: a new client version, a section of the system prompt or a tool definition that was added, changed or is no longer sent, a new beta flag or setting, a changed instruction file, MCP server or skill. `--until <date>` ends the period with that day, and `--kind tool` (repeatable) narrows it.
-- `node helper/cli.mts shape-diff <hash> <hash>` compares two request shapes: what was added, removed and resized, and for each changed part the lines that differ. The wording is read from the log or from its copy in the archive; with neither, the names and sizes remain. `changes --text` prints the two hashes beside each change.
-- `node helper/cli.mts sql "<select>"` runs one read-only query against the views `requests`, `tool_calls`, `conversations`, `days`, `shapes`, `shape_parts`, `setups` and `changes`. `node helper/cli.mts views` lists their columns. The views are the stable way in; the tables behind them can change between versions.
+- `cc-insights changes --since 2026-12-01` lists what changed, in order: a new client version, a section of the system prompt or a tool definition that was added, changed or is no longer sent, a new beta flag or setting, a changed instruction file, MCP server or skill. `--until <date>` ends the period with that day, and `--kind tool` (repeatable) narrows it. A section or tool that is sent in several contents at once, because it follows the conversation or the setup, shows as a new variant with its sizes side by side, not as a growth.
+- `cc-insights shape-diff <hash> <hash>` compares two request shapes: what was added, removed and resized, and for each changed part the lines that differ. The wording is read from the log or from its copy in the archive; with neither, the names and sizes remain. `changes --text` prints the two hashes beside each change.
+- `cc-insights sql "<select>"` runs one read-only query against the views `requests`, `tool_calls`, `conversations`, `compactions`, `days`, `shapes`, `shape_parts`, `setups` and `changes`. `cc-insights views` lists their columns. The views are the stable way in; the tables behind them can change between versions.
 
 A change is the first time something was sent, so everything in the first days of the records shows as new. A system prompt is followed per kind of request, because the main conversation and each kind of subagent have their own. "No longer sent" is said only of something that used to be sent as a rule and has been absent from at least 100 requests in at least 10 conversations.
 

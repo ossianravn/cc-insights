@@ -1,0 +1,274 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { type TestContext } from 'node:test';
+
+const plugin = join(import.meta.dirname, '..');
+const line = (record: object) => JSON.stringify(record) + '\n';
+const at = (day: number, hour: number, minute = 0, second = 0) => new Date(Date.UTC(2026, 10, day, hour, minute, second)).toISOString();
+const tool = (name: string, description: string) => ({ name, description, input_schema: { type: 'object', properties: {} } });
+const shapes = {
+  aaaaaaaaaaaaaaaa: { system: [{ type: 'text', text: 'You are a synthetic agent.' }], tools: [tool('Bash', 'Runs a command.'), tool('Read', 'Reads a file.')] },
+  bbbbbbbbbbbbbbbb: { system: [{ type: 'text', text: 'You are a synthetic agent.' }],
+    tools: [tool('Bash', 'Runs a command, and says more about it.'), tool('Read', 'Reads a file.'), tool('mcp__files__search', 'Searches files.')] },
+  // Three more wordings of one tool, for the conversations that only the test of variants adds.
+  cccccccccccccccc: { system: [{ type: 'text', text: 'You are a synthetic agent.' }], tools: [tool('Bash', 'Runs a command in a sandbox.'), tool('Read', 'Reads a file.')] },
+  dddddddddddddddd: { system: [{ type: 'text', text: 'You are a synthetic agent.' }], tools: [tool('Bash', 'Runs a command, as the newer client words it.'), tool('Read', 'Reads a file.')] },
+  eeeeeeeeeeeeeeee: { system: [{ type: 'text', text: 'You are a synthetic agent.' }], tools: [tool('Bash', 'Runs a command, in the older client.'), tool('Read', 'Reads a file.')] },
+};
+
+type Request = { context: [number, number, number]; output: number; seconds: number; calls?: { id: string; failed: boolean }[]; ends?: boolean; agent?: string; model?: string;
+  // Claude Code cut the context down after this request: its own counts of tokens before and after.
+  compacted?: [before: number, after: number] };
+type Conversation = { id: string; day: number; hour: number; project: string; shape: keyof typeof shapes; requests: Request[]; version?: string;
+  files?: Record<string, string>; skills?: string[]; servers?: Record<string, string> };
+
+// One conversation as Claude Code logs it: what it was set up with, then for each request the record of what was
+// sent, the response some seconds later, and the results of its tool calls.
+function log(c: Conversation) {
+  const start = at(c.day, c.hour), version = c.version ?? '2.1.0';
+  let text = line({ type: 'api-request-shape', sessionId: c.id, shapeHash: c.shape, timestamp: start, version, shape: shapes[c.shape] });
+  if (c.files) text += line({ type: 'attachment', sessionId: c.id, timestamp: start, attachment: { type: 'instructions',
+    files: Object.entries(c.files).map(([path, content]) => ({ path, type: 'Project', content })) } });
+  if (c.skills) text += line({ type: 'attachment', sessionId: c.id, timestamp: start, attachment: { type: 'skill_listing', isInitial: true,
+    skillCount: c.skills.length, content: c.skills.map(name => `- ${name}`).join('\n'), names: c.skills, digests: c.skills.map(name => `digest-${name}`) } });
+  if (c.servers) text += line({ type: 'attachment', sessionId: c.id, timestamp: start, attachment: { type: 'mcp_instructions_delta',
+    addedNames: Object.keys(c.servers), addedBlocks: Object.values(c.servers), removedNames: [] } });
+  c.requests.forEach((request, index) => {
+    const id = `${c.id}-${index}`, model = request.model ?? 'claude-sonnet-5-5';
+    const [input, read, write] = request.context;
+    text += line({ type: 'api-request', id: `request-${id}`, sessionId: c.id, agentId: request.agent, timestamp: at(c.day, c.hour, index + 1), version,
+      querySource: request.agent ? 'agent:builtin:general-purpose' : 'sdk', shapeHash: c.shape,
+      params: { model, betas: ['always-on'], max_tokens: 64000, thinking: { type: 'adaptive' }, output_config: { effort: 'high' } } });
+    text += line({ type: 'assistant', sessionId: c.id, requestRef: `request-${id}`, requestId: `provider-${id}`, uuid: `row-${id}`,
+      isSidechain: Boolean(request.agent), agentId: request.agent, effort: 'high', version, entrypoint: 'sdk-cli', cwd: c.project,
+      timestamp: at(c.day, c.hour, index + 1, request.seconds),
+      message: { id: `message-${id}`, model, stop_reason: request.ends ? 'end_turn' : 'tool_use',
+        content: (request.calls ?? []).map(call => ({ type: 'tool_use', id: call.id, name: 'Read', input: {} })),
+        usage: { input_tokens: input, cache_read_input_tokens: read, cache_creation_input_tokens: write, output_tokens: request.output } } });
+    if (request.calls?.length) text += line({ type: 'user', sessionId: c.id, agentId: request.agent, isSidechain: Boolean(request.agent),
+      timestamp: at(c.day, c.hour, index + 1, request.seconds + 1),
+      message: { content: request.calls.map(call => ({ type: 'tool_result', tool_use_id: call.id, is_error: call.failed })) } });
+    if (request.compacted) text += line({ type: 'system', subtype: 'compact_boundary', uuid: `compaction-${id}`, sessionId: c.id,
+      timestamp: at(c.day, c.hour, index + 1, 40),
+      compactMetadata: { trigger: 'auto', preTokens: request.compacted[0], postTokens: request.compacted[1], durationMs: 30000 } });
+  });
+  return text;
+}
+
+// Two days. On the 2nd: two conversations in project alpha. On the 3rd: one in project beta with a larger
+// request shape, one more instruction file, and a subagent on another model.
+const conversations: Conversation[] = [
+  { id: 'alpha-one', day: 2, hour: 9, project: 'C:/work/alpha', shape: 'aaaaaaaaaaaaaaaa',
+    files: { 'C:/work/alpha/CLAUDE.md': 'Rules one.' }, skills: ['one', 'two'], servers: { files: 'How to search.' },
+    requests: [
+      { context: [10, 1000, 90], output: 100, seconds: 2, calls: [{ id: 'call-1', failed: false }, { id: 'call-2', failed: true }] },
+      { context: [10, 2000, 90], output: 200, seconds: 4, calls: [{ id: 'call-3', failed: false }], compacted: [3000, 300] },
+      { context: [10, 3000, 90], output: 300, seconds: 6, ends: true }] },
+  { id: 'alpha-two', day: 2, hour: 12, project: 'C:/work/alpha', shape: 'aaaaaaaaaaaaaaaa', skills: ['one'],
+    requests: [{ context: [10, 400, 90], output: 50, seconds: 1, ends: true }] },
+  { id: 'beta-one', day: 3, hour: 9, project: 'C:/work/beta', shape: 'bbbbbbbbbbbbbbbb',
+    files: { 'C:/work/beta/CLAUDE.md': 'Rules one.', 'C:/work/beta/more.md': 'And more rules.' }, skills: ['one', 'two', 'three'],
+    requests: [
+      { context: [10, 2100, 90], output: 200, seconds: 4, calls: [{ id: 'call-4', failed: false }], compacted: [2000, 200] },
+      { context: [10, 3100, 90], output: 400, seconds: 8, calls: [{ id: 'call-5', failed: false }], compacted: [4000, 400] },
+      { context: [10, 600, 90], output: 80, seconds: 2, ends: true, agent: 'child', model: 'claude-haiku-5-5' },
+      { context: [10, 4100, 90], output: 600, seconds: 12, ends: true }] },
+];
+
+function workspace(t: TestContext, more: Conversation[] = []) {
+  const root = mkdtempSync(join(tmpdir(), 'cc-insights-command-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const project = join(root, 'claude', 'projects', 'fixture');
+  mkdirSync(project, { recursive: true });
+  for (const conversation of [...conversations, ...more]) writeFileSync(join(project, `${conversation.id}.jsonl`), log(conversation));
+  const env = { ...process.env, CC_INSIGHTS_DATA_DIR: join(root, 'data'), CLAUDE_CONFIG_DIR: join(root, 'claude'), CC_INSIGHTS_ROOTS: '',
+    CC_INSIGHTS_ARCHIVE: '', CC_INSIGHTS_ARCHIVE_IMAGES: '', TZ: 'UTC' };
+  const run = (args: string[], input?: string, script = 'cli.mts') => {
+    const result = spawnSync(process.execPath, [join(plugin, 'helper', script), ...args], { encoding: 'utf8', env, input });
+    if (result.error) throw result.error;
+    return result;
+  };
+  // The replies are checked field by field below, so they stay untyped here.
+  function json(args: string[], input?: string, script = 'cli.mts'): any {
+    const result = run(args, input, script);
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  }
+  return { root, env, run, json };
+}
+
+test('compare sets two periods beside each other, with a median and a count for every figure', t => {
+  const work = workspace(t);
+  const result = work.json(['compare', '2026-11-02', '2026-11-03']);
+  assert.deepEqual([result.earlier.requests, result.earlier.conversations, result.earlier.conversationsBegun, result.recent.requests, result.recent.days], [4, 2, 2, 4, 1]);
+  const of = (name: string, from = result) => from.measures.find((item: any) => item.measure === name);
+  const sides = (name: string, from = result) => { const item = of(name, from); return [item.earlier, item.recent]; };
+
+  assert.deepEqual(sides('context tokens'), [{ n: 4, mean: 1700, median: 1600 }, { n: 4, mean: 2575, median: 2700 }]);
+  assert.deepEqual(of('context tokens').change, { mean: 875, meanPercent: 100 * 875 / 1700, median: 1100, medianPercent: 68.75 });
+  assert.deepEqual(sides('output tokens'), [{ n: 4, mean: 162.5, median: 150 }, { n: 4, mean: 320, median: 300 }]);
+  assert.deepEqual(sides('response seconds'), [{ n: 4, mean: 3.25, median: 3 }, { n: 4, mean: 6.5, median: 6 }]);
+  assert.deepEqual(sides('tool calls'), [{ n: 4, mean: 0.75, median: 0.5 }, { n: 4, mean: 0.5, median: 0.5 }]);
+  // Rates are one figure for the period, with what they were counted over.
+  assert.deepEqual(sides('failed tool calls'), [{ n: 3, mean: 100 / 3, median: null }, { n: 2, mean: 0, median: null }]);
+  assert.deepEqual(sides('requests per finished turn'), [{ n: 2, mean: 2, median: null }, { n: 2, mean: 2, median: null }]);
+  assert.deepEqual(sides('output tokens per second'), [{ n: 4, mean: 50, median: null }, { n: 4, mean: 1280 / 26, median: null }]);
+  assert.equal(of('context read from cache').earlier.mean, 100 * 6400 / 6800);
+  assert.equal(of('context tokens').few, true);
+
+  // How far a context gets and where Claude Code cuts it down, which no setting sent with a request says.
+  assert.deepEqual(sides('largest context of a conversation'), [{ n: 2, mean: 1800, median: 1800 }, { n: 1, mean: 4200, median: 4200 }]);
+  assert.deepEqual(sides('context tokens before an automatic compaction'), [{ n: 1, mean: 3000, median: 3000 }, { n: 2, mean: 3000, median: 3000 }]);
+  assert.deepEqual(sides('context tokens after it'), [{ n: 1, mean: 300, median: 300 }, { n: 2, mean: 300, median: 300 }]);
+  assert.deepEqual(sides('automatic compactions per 1,000 requests'), [{ n: 4, mean: 250, median: null }, { n: 3, mean: 2000 / 3, median: null }]);
+  assert.deepEqual(work.json(['sql', "SELECT conversation, day, trigger, context_before, context_after, seconds FROM compactions WHERE day = '2026-11-02'", '--no-scan']).rows,
+    [{ conversation: 'alpha-one', day: '2026-11-02', trigger: 'auto', context_before: 3000, context_after: 300, seconds: 30 }]);
+
+  // What a conversation starts with, for the conversations that began in the period.
+  assert.deepEqual(sides('context tokens of the first request'), [{ n: 2, mean: 800, median: 800 }, { n: 1, mean: 2200, median: 2200 }]);
+  const sizes = Object.fromEntries(work.json(['sql', 'SELECT hash, tools_size, tool_count FROM shapes', '--no-scan']).rows.map((row: any) => [row.hash, row]));
+  assert.deepEqual([of('tool definition characters').earlier.mean, of('tool definition characters').recent.mean],
+    [sizes.aaaaaaaaaaaaaaaa.tools_size, sizes.bbbbbbbbbbbbbbbb.tools_size]);
+  assert.deepEqual([of('tools defined').earlier.median, of('tools defined').recent.median], [2, 3]);
+  // A conversation with no instruction file counts as none, not as unknown.
+  assert.deepEqual(sides('instruction file characters'), [{ n: 2, mean: 5, median: 5 }, { n: 1, mean: 25, median: 25 }]);
+  assert.deepEqual([of('instruction files').recent.mean, of('skills listed').earlier.mean, of('skills listed').recent.mean, of('mcp servers').earlier.mean], [2, 1.5, 3, 0.5]);
+  assert.deepEqual(sides('requests in the conversation'), [{ n: 2, mean: 2, median: 2 }, { n: 1, mean: 4, median: 4 }]);
+
+  // The mix says where the periods differ in what was being done.
+  assert.deepEqual(result.mixDiffers, ['model', 'main agent or subagent', 'project']);
+  assert.deepEqual(result.mix.find((item: any) => item.dimension === 'model').values, [
+    { value: 'claude-sonnet-5-5', earlier: 1, recent: 0.75 }, { value: 'claude-haiku-5-5', earlier: 0, recent: 0.25 }]);
+
+  // Holding the scope still leaves the subagent out, and its difference with it.
+  const main = work.json(['compare', '2026-11-02', '2026-11-03', '--scope', 'main', '--no-scan']);
+  assert.deepEqual(sides('context tokens', main)[1], { n: 3, mean: 3200, median: 3200 });
+  assert.deepEqual(main.mixDiffers, ['project']);
+  const beta = work.json(['compare', '2026-11-02', '2026-11-03', '--project', 'beta', '--model', 'claude-haiku-5-5', '--no-scan']);
+  assert.deepEqual([beta.earlier.requests, beta.recent.requests, of('context tokens', beta).recent.mean], [0, 1, 700]);
+  // A first and a last day, and the days around a date, are the same periods.
+  const around = work.json(['compare', '--around', '2026-11-03', '--days', '1', '--no-scan']);
+  assert.deepEqual([around.earlier.label, around.recent.label, around.measures.length], ['2026-11-02', '2026-11-03', result.measures.length]);
+  assert.equal(work.json(['compare', '2026-11-01..2026-11-02', '2026-11-03..2026-11-04', '--no-scan']).earlier.days, 2);
+
+  const misspelt = work.run(['compare', '2026-11-02', '2026-11-03', '--model', 'sonnet', '--no-scan']);
+  assert.equal(misspelt.status, 1);
+  assert.match(misspelt.stderr, /No request in either period matches[\s\S]*model: .*claude-sonnet-5-5/);
+  const text = work.run(['compare', '2026-11-02', '2026-11-03', '--text', '--no-scan']).stdout;
+  assert.match(text, /context tokens +1,700 +1,600 +4\* +2,575 +2,700 +4\* +\+875 \(\+51%\) +\+1,100 \(\+69%\) +requests/);
+  assert.match(text, /The periods differ in model, main agent or subagent, project\. Compare again with --model or --scope or --project/);
+});
+
+test('a question has the logs read first, and status says what the answers rest on', t => {
+  const work = workspace(t);
+  // Nothing has been read yet: the first question starts a pass by itself.
+  const first = work.json(['status']);
+  assert.deepEqual([first.requests.count, first.requests.conversations, first.requests.from, first.whatWasSent.requests, first.whatWasSent.shapes],
+    [8, 3, at(2, 9, 1, 2).replace('.000Z', 'Z'), 8, 2]);
+  assert.deepEqual([first.logs.read, first.logs.waiting, first.logs.toReadAgain, first.lastPass.startedBy, first.lastPass.requestsAdded, first.lastPassByTheHook],
+    [3, 0, 0, 'command', 8, null]);
+  assert.deepEqual([first.archive.on, first.archive.logs, first.problems], [true, 3, []]);
+
+  // The pass a session start runs is told apart, so that a hook that never runs can be seen.
+  work.run(['collect', '--quiet'], undefined, 'main.mts');
+  const second = work.json(['status']);
+  assert.equal(second.lastPass.startedBy, 'hook');
+  assert.equal(second.lastPassByTheHook, second.lastPass.at);
+  assert.match(work.run(['status', '--text']).stdout, /Requests +8 in 3 conversations[\s\S]*Hook +last pass at a session start[\s\S]*Nothing needs attention\./);
+
+  // With the archive off, status names it, and the command turns it back on.
+  assert.deepEqual(work.json(['archive', 'off']), { archive: false, images: 'leave-out' });
+  assert.match(work.json(['status']).problems[0], /The archive is off/);
+  assert.deepEqual(work.json(['archive', 'on']), { archive: true, images: 'leave-out' });
+  assert.match(work.run(['scan', '--text']).stdout, /^Read the logs in [\d.]+ s\. Logs indexed: 0\. Requests added: 0\. Logs copied into the archive: 0\./);
+});
+
+test('request, the summary of changes, and a query from a file', t => {
+  const work = workspace(t);
+  const one = work.json(['request', 'message-alpha-one-1']);
+  assert.deepEqual([one.request.context_tokens, one.request.seconds, one.request.shape, one.position, one.shapeDiffersFromTheRequestBefore],
+    [2100, 4, 'aaaaaaaaaaaaaaaa', { number: 2, of: 3, in: 'the main agent of its conversation' }, false]);
+  assert.deepEqual(one.toolCalls, [{ name: 'Read', origin: 'built in', input_size: 0, result_size: 0, outcome: 'succeeded' }]);
+  assert.deepEqual([one.before.map((item: any) => item.id), one.after.map((item: any) => item.id)], [['message-alpha-one-0'], ['message-alpha-one-2']]);
+  // The id of the request record and the start of an id find the same request; a subagent's requests are a thread of their own.
+  assert.equal(work.json(['request', 'request-alpha-one-1', '--no-scan']).request.id, 'message-alpha-one-1');
+  assert.deepEqual(work.json(['request', 'message-beta-one-2', '--no-scan']).position, { number: 1, of: 1, in: 'its subagent' });
+  assert.match(work.run(['request', 'message-alpha', '--no-scan']).stderr, /More than one request starts with message-alpha/);
+  assert.match(work.run(['request', 'message-alpha-one-0', '--text', '--no-scan']).stdout,
+    /Request message-alpha-one-0 .*number 1 of 3[\s\S]*tokens +context 1,100 \(uncached 10, cache read 1,000, cache write 90\), output 100[\s\S]*Read \(built in\).*reported_error/);
+
+  const summary = work.json(['changes', '--summary', '--no-scan']);
+  assert.deepEqual(summary.days.map((entry: any) => [entry.day, entry.clientVersions, entry.counts['built-in tool'], entry.counts['mcp or plugin tool']]), [
+    ['2026-11-02', ['2.1.0'], { added: 2 }, undefined], ['2026-11-03', [], { changed: 1 }, { added: 1 }]]);
+  assert.match(work.run(['changes', '--summary', '--text', '--no-scan']).stdout, /2026-11-03 .*built-in tool: 1 changed · .*mcp or plugin tool: 1 added/);
+
+  // A query can come from a file or from standard input, for the shells that change what is in quotes.
+  const query = join(work.root, 'query.sql');
+  writeFileSync(query, "SELECT count(*) AS n FROM tool_calls WHERE name LIKE '%Read%'");
+  assert.deepEqual(work.json(['sql', '--file', query, '--no-scan']).rows, [{ n: 5 }]);
+  assert.deepEqual(work.json(['sql', '-', '--no-scan'], 'SELECT count(*) AS n FROM requests WHERE seconds > 3').rows, [{ n: 5 }]);
+  assert.equal(work.run(['sql', 'DELETE FROM requests', '--no-scan']).status, 1);
+  assert.match(work.run(['frobnicate']).stderr, /"frobnicate" is not a verb of cc-insights/);
+  assert.match(work.run(['help']).stdout, /compare <earlier> <recent>/);
+});
+
+test('a new content that did not replace the one before it is a variant, not a growth', t => {
+  const one = (id: string, day: number, hour: number, shape: keyof typeof shapes, version?: string): Conversation =>
+    ({ id, day, hour, project: 'C:/work/alpha', shape, version, requests: [{ context: [10, 400, 90], output: 50, seconds: 1, ends: true }] });
+  const work = workspace(t, [
+    // The same client goes on sending the wording of the 3rd after a new one appears on the 4th.
+    one('gamma', 4, 9, 'cccccccccccccccc'), one('delta', 4, 12, 'bbbbbbbbbbbbbbbb'),
+    // A newer client words the tool anew on the 5th; then the older client, still running beside it, sends another wording.
+    one('epsilon', 5, 9, 'dddddddddddddddd', '2.2.0'), one('zeta', 5, 12, 'eeeeeeeeeeeeeeee'),
+  ]);
+  const rows = work.json(['changes', '--kind', 'tool']).changes.filter((row: any) => row.subject === 'Bash');
+  assert.deepEqual(rows.map((row: any) => [row.at.slice(0, 13), row.change, row.variant, row.also_sent, row.before_client_version, row.client_version]), [
+    ['2026-11-02T09', 'added', null, null, null, '2.1.0'],
+    ['2026-11-03T09', 'changed', 0, 0, '2.1.0', '2.1.0'],
+    ['2026-11-04T09', 'changed', 1, 1, '2.1.0', '2.1.0'],
+    ['2026-11-05T09', 'changed', 0, 0, '2.1.0', '2.2.0'],
+    ['2026-11-05T12', 'changed', 1, 0, '2.2.0', '2.1.0'],
+  ]);
+  assert.deepEqual([rows[2].also_sent_smallest, rows[2].also_sent_largest], [rows[1].size_after, rows[1].size_after]);
+  const text = work.run(['changes', '--kind', 'tool', '--text', '--no-scan']).stdout;
+  assert.match(text, /09:00 +tool +Bash  changed  \d+ → \d+ characters \(\+\d+\)  \[with 2\.1\.0, shape-diff aaaaaaaaaa bbbbbbbbbb\]/);
+  assert.match(text, /09:00 +tool +Bash  new variant  \d+ characters  \(2\.1\.0 went on sending 1 earlier content of it: \d+ characters\)  \[with 2\.1\.0\]/);
+  assert.match(text, /09:00 +tool +Bash  changed  \d+ → \d+ characters \(\+\d+\)  \[with 2\.2\.0, shape-diff/);
+  assert.match(text, /12:00 +tool +Bash  new variant  \d+ characters  \(beside 2\.2\.0, which first sent the content before it\)  \[with 2\.1\.0\]/);
+  const summary = work.json(['changes', '--summary', '--no-scan']).days.map((entry: any) => [entry.day, entry.clientVersions, entry.counts['built-in tool']]);
+  assert.deepEqual(summary.slice(2), [['2026-11-04', [], { 'new variant': 1 }], ['2026-11-05', ['2.2.0'], { changed: 1, 'new variant': 1 }]]);
+
+  // The summary's two names for tools narrow the list too, and a kind that does not exist is said to be none.
+  const kinds = (kind: string) => [...new Set(work.json(['changes', '--kind', kind, '--no-scan']).changes.map((row: any) => row.subject))].sort();
+  assert.deepEqual([kinds('built-in tool'), kinds('mcp or plugin tool')], [['Bash', 'Read'], ['mcp__files__search']]);
+  assert.match(work.run(['changes', '--kind', 'tools', '--no-scan']).stderr, /"tools" is not a kind of change\. The kinds: client version, .*built-in tool, mcp or plugin tool\./);
+
+  // A period that spans an update is said to: the split belongs at the update.
+  const spanning = work.json(['compare', '2026-11-02..2026-11-03', '2026-11-04..2026-11-05', '--no-scan']);
+  assert.deepEqual(spanning.updatesInside, { earlier: [], recent: [{ version: '2.2.0', day: '2026-11-05' }] });
+  assert.match(spanning.notes.join('\n'), /The recent period spans an update of Claude Code: 2\.2\.0 was first seen on 2026-11-05\. .*To see what came with it, split at its day: compare --around 2026-11-05\./);
+});
+
+test('the launchers start the command, and say so when Node.js is missing', { skip: process.platform !== 'win32' && 'the launchers are tried on Windows' }, t => {
+  const work = workspace(t);
+  const system = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
+  const cmd = (args: string[], path = process.env.PATH) => spawnSync(join(system, 'cmd.exe'), ['/d', '/c', join(plugin, 'bin', 'cc-insights.cmd'), ...args],
+    { encoding: 'utf8', env: { ...work.env, PATH: path } });
+  assert.equal(JSON.parse(cmd(['status']).stdout).requests.count, 8);
+  assert.equal(cmd(['frobnicate']).status, 1);
+  const without = cmd(['status'], system);
+  assert.equal(without.status, 127);
+  assert.match(without.stderr, /cc-insights needs Node\.js 24 or later on the path, and found no node/);
+
+  // Git Bash, where Claude Code runs the agent's Bash tool on Windows. Skipped where there is no sh.
+  const sh = spawnSync('sh', ['-c', 'command -v sh'], { encoding: 'utf8' });
+  if (sh.status !== 0) return;
+  const launcher = join(plugin, 'bin', 'cc-insights').replace(/\\/g, '/');
+  const bash = (args: string[]) => spawnSync('sh', [launcher, ...args], { encoding: 'utf8', env: work.env });
+  assert.equal(JSON.parse(bash(['status', '--no-scan']).stdout).requests.count, 8);
+  // What is in quotes arrives as written.
+  assert.deepEqual(JSON.parse(bash(['sql', `SELECT '%OS%' AS a, 'say "hi"' AS b`, '--no-scan']).stdout).rows, [{ a: '%OS%', b: 'say "hi"' }]);
+});

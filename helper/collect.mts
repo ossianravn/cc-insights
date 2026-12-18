@@ -75,9 +75,17 @@ async function rereadGone(db: DatabaseSync, folder: string, present: ReadonlySet
   return { logs: done.size, pending };
 }
 
+// How many logs a pass would read now: those that changed or are new, and those only a newer parser sends back.
+export function waitingLogs(db: DatabaseSync) {
+  const { changed, upgraded } = unread(db, sourceRoots(db).flatMap(root => logsUnder(root)));
+  return { changed: changed.length, toReadAgain: upgraded.length };
+}
+
 // One pass: index what the logs gained, then copy what changed into the archive. A plugin hook starts it at
 // session start; it also runs by hand. A second collector finds the lease taken and returns at once.
-export async function collect(db: DatabaseSync, dataFolder: string, budget = 60_000) {
+// `by` says who started it ('hook', 'command', 'by hand') and is kept with the result, so that `status` can
+// tell whether the hook runs at all.
+export async function collect(db: DatabaseSync, dataFolder: string, budget = 60_000, by = 'by hand') {
   const started = Date.now(), owner = randomUUID();
   const taken = transaction(db, () => db.prepare(`
     INSERT INTO collector_lock (id, owner, expires) VALUES (1, ?, ?)
@@ -124,9 +132,9 @@ export async function collect(db: DatabaseSync, dataFolder: string, budget = 60_
       ? { ...await archivePass(db, archiveFolder(dataFolder), sources, { deadline: started + budget, renew, images: imagesKept(dataFolder) }),
         ms: Date.now() - archiving }
       : null;
-    result = { index, archive };
+    result = { by, index, archive };
   } catch (error) {
-    result = { error: String(error).slice(0, 400) };
+    result = { by, error: String(error).slice(0, 400) };
     throw error;
   } finally {
     const ended = Date.now();

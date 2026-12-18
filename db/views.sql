@@ -6,8 +6,10 @@
 -- Times: `at` is UTC (2026-12-18T14:03:07Z), `day` is the date in this computer's time zone.
 -- Sizes are characters, tokens are tokens. Nothing here holds prompt or response text.
 
--- One row per response from the model, with what was sent to get it. The settings (from `request_id` on)
--- are recorded by Claude Code since October 2026 and are NULL before that.
+-- One row per response from the model, with what was sent to get it. `seconds` and the settings (from
+-- `request_id` on) rest on records Claude Code writes since October 2026 and are NULL before that.
+-- `context_tokens` is everything the request carried in: uncached input, cache read and cache write.
+-- `seconds` runs from the record of the request to the record of its finished response.
 CREATE TEMP VIEW requests AS
 SELECT log.message_id AS id,
        log.owner_session_id AS conversation,
@@ -22,6 +24,7 @@ SELECT log.message_id AS id,
        json_extract(log.usage, '$.input') AS input_tokens,
        json_extract(log.usage, '$.cacheRead') AS cache_read_tokens,
        json_extract(log.usage, '$.cacheWrite') AS cache_write_tokens,
+       json_extract(log.usage, '$.input') + json_extract(log.usage, '$.cacheRead') + json_extract(log.usage, '$.cacheWrite') AS context_tokens,
        json_extract(log.usage, '$.output') AS output_tokens,
        json_extract(log.usage, '$.reasoning') AS reasoning_tokens,
        detail.cache_write_1h AS cache_write_1h_tokens,
@@ -30,6 +33,7 @@ SELECT log.message_id AS id,
        (SELECT count(*) FROM main.transcript_tool_proposals AS call WHERE call.response_id = log.id) AS tool_calls,
        detail.speed,
        detail.service_tier,
+       round((log.observed_at - sent.observed_at) / 1000.0, 2) AS seconds,
        sent.request_id,
        sent.query_source,
        sent.shape_hash AS shape,
@@ -88,6 +92,22 @@ SELECT request.conversation AS id,
 FROM requests AS request
 LEFT JOIN main.session_costs AS cost ON cost.session_id = request.conversation
 GROUP BY request.conversation;
+
+-- One row per compaction: Claude Code replacing the history of a conversation with a summary, because the
+-- context was full ('auto') or because the user asked ('manual'). `context_before` and `context_after` are
+-- Claude Code's own counts of tokens; `context_before` of an automatic compaction is where the limit lay.
+-- `agent` is NULL for the main agent.
+CREATE TEMP VIEW compactions AS
+SELECT compaction.session_id AS conversation,
+       NULLIF(compaction.agent_id, '') AS agent,
+       strftime('%Y-%m-%dT%H:%M:%SZ', compaction.observed_at / 1000, 'unixepoch') AS at,
+       date(compaction.observed_at / 1000, 'unixepoch', 'localtime') AS day,
+       compaction.trigger,
+       compaction.pre_tokens AS context_before,
+       compaction.post_tokens AS context_after,
+       round(compaction.duration_ms / 1000.0, 1) AS seconds
+FROM main.compactions AS compaction
+WHERE compaction.observed_at IS NOT NULL;
 
 -- One row per day.
 CREATE TEMP VIEW days AS
@@ -170,6 +190,16 @@ FROM main.setup_items AS item;
 -- conversations; `requests_since` and `conversations_since` say how many. A tool that one conversation loads
 -- on demand comes and goes without it.
 -- `shape` and `shape_before` are shapes to hand to shape-diff.
+-- `variant`, on a 'changed' section or tool, is 1 when the new content did not replace the one before it, on
+-- either of two grounds:
+--   `also_sent` above 0: the same client version went on sending that many earlier contents of it after this
+--   one appeared (`also_sent_smallest` and `also_sent_largest` are their sizes);
+--   `before_client_version` is newer than `client_version`: two clients run side by side, each with its own
+--   line of contents (the Desktop app brings its own Claude Code).
+-- For a variant, `before` is only the content that happened to be first sent before it, so the two sizes are
+-- not a growth. A part comes in variants because it follows the conversation or the setup (the last section
+-- of a system prompt also carries what the app adds, a tool that lists agents follows the plugins), or
+-- because Claude Code switched it without an update.
 -- Everything in the ledger's first days is 'first seen' only because the records begin there.
 --
 -- In the queries below, a column beside one min() is taken from the row that holds the minimum; beside both a
@@ -279,6 +309,46 @@ tool_first AS MATERIALIZED (
     JOIN main.sent_shapes AS shape ON shape.hash = link.shape_hash
     WHERE part.kind = 'tool' AND shape.observed_at IS NOT NULL
     GROUP BY part.hash
+),
+-- Each content of a section or a tool, per client version: when that version last sent it.
+shape_version AS MATERIALIZED (
+    SELECT shape_hash, query_source, client_version, max(observed_at) AS last_used
+    FROM main.sent_requests WHERE shape_hash IS NOT NULL AND observed_at IS NOT NULL AND client_version IS NOT NULL
+    GROUP BY shape_hash, query_source, client_version
+),
+part_version AS MATERIALIZED (
+    SELECT part.hash, CASE part.kind WHEN 'system' THEN COALESCE(use.query_source, '') ELSE '' END AS scope,
+           use.client_version, max(use.last_used) AS last_used
+    FROM main.sent_shape_parts AS link
+    JOIN main.sent_parts AS part ON part.hash = link.part_hash
+    JOIN shape_version AS use ON use.shape_hash = link.shape_hash
+    GROUP BY part.hash, 2, use.client_version
+),
+-- A new content is one of several when the client version that first sent it went on sending an earlier
+-- content of the same name: it did not replace the content before it. Such a part varies with the
+-- conversation or the setup (the last section of a system prompt carries what the app adds), or Claude
+-- Code switched it without an update.
+part_new AS MATERIALIZED (
+    SELECT 'system prompt' AS kind, name, hash, size, scope, first_at, client_version FROM section_first
+    UNION ALL
+    SELECT 'tool', name, hash, size, '', first_at, client_version FROM tool_first
+),
+variants AS MATERIALIZED (
+    SELECT new.kind AS of_kind, new.hash AS of_hash, new.scope AS of_scope,
+           count(*) AS also_sent, min(other.size) AS smallest, max(other.size) AS largest
+    FROM part_new AS new
+    JOIN part_new AS other ON other.kind = new.kind AND other.name = new.name AND other.scope = new.scope
+         AND other.hash <> new.hash AND other.first_at < new.first_at
+    JOIN part_version AS still ON still.hash = other.hash AND still.scope = other.scope
+         AND still.client_version = new.client_version AND still.last_used > new.first_at
+    GROUP BY new.kind, new.hash, new.scope
+),
+-- The client version that first sent the content before each one. When that version is the newer of the
+-- two, two clients run side by side (the Desktop app brings its own), and each has its own line of contents.
+part_line AS MATERIALIZED (
+    SELECT kind AS of_kind, hash AS of_hash, scope AS of_scope,
+           lag(client_version) OVER (PARTITION BY kind, name, scope ORDER BY first_at, hash) AS version_before
+    FROM part_new
 ),
 -- For each section and built-in tool, the kinds of request that carried it. A section is followed per kind of
 -- request (`scope`), a tool across all of them.
@@ -391,5 +461,16 @@ events AS (
 SELECT strftime('%Y-%m-%dT%H:%M:%SZ', at / 1000, 'unixepoch') AS at,
        date(at / 1000, 'unixepoch', 'localtime') AS day,
        kind, subject, change, before, after, size_before, size_after, client_version, query_source, origin, server,
-       shape, shape_before, requests_since, conversations_since
-FROM events;
+       shape, shape_before, requests_since, conversations_since,
+       CASE WHEN events.kind IN ('system prompt', 'tool') AND change = 'changed'
+            THEN COALESCE(variants.also_sent, 0) > 0 OR COALESCE(earlier.first_at > own.first_at, 0) END AS variant,
+       CASE WHEN events.kind IN ('system prompt', 'tool') AND change = 'changed' THEN COALESCE(variants.also_sent, 0) END AS also_sent,
+       variants.smallest AS also_sent_smallest, variants.largest AS also_sent_largest,
+       line.version_before AS before_client_version
+FROM events
+LEFT JOIN variants ON events.change = 'changed' AND variants.of_kind = events.kind AND variants.of_hash = events.after
+     AND variants.of_scope = COALESCE(events.query_source, '')
+LEFT JOIN part_line AS line ON events.change = 'changed' AND line.of_kind = events.kind AND line.of_hash = events.after
+     AND line.of_scope = COALESCE(events.query_source, '')
+LEFT JOIN versions AS own ON own.version = events.client_version
+LEFT JOIN versions AS earlier ON earlier.version = line.version_before;

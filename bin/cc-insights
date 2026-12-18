@@ -1,0 +1,8 @@
+#!/bin/sh
+# cc-insights for POSIX shells (Git Bash on Windows, sh elsewhere). Claude Code puts this folder on the
+# agent's path while the plugin is enabled. This file must keep LF line endings (.gitattributes sees to it).
+if ! command -v node >/dev/null 2>&1; then
+  echo "cc-insights needs Node.js 24 or later on the path, and found no node. Install it from https://nodejs.org and start Claude Code again." >&2
+  exit 127
+fi
+exec node "$(dirname "$0")/cc-insights.mjs" "$@"
