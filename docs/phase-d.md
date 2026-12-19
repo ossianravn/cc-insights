@@ -19,7 +19,7 @@ A replacement, truncation, changed committed boundary, same-size rewrite with a 
 
 The collector keeps pending batches in Claude Code's local plugin store until SQLite acknowledges them. Retries reuse stable ledger identities. A full queue records a capture gap, which the helper persists when it becomes available. The capture status reports gaps and the last durable write.
 
-The backup command uses SQLite's online backup API to produce a standalone file while the ledger is open. It requires a new destination. [Import and backup commands](../README.md#import-and-keep-history)
+The backup command uses SQLite's online backup API to produce a standalone file while the ledger is open. It requires a new destination. [Import and backup commands](pane.md#import-and-keep-history)
 
 ## Phase D verification
 

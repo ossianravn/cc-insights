@@ -1,0 +1,27 @@
+# Upgrading
+
+Update with `claude plugin update cc-insights@cc-insights-dev`, then start a new session. Your history is kept.
+
+## To 0.14.0
+
+No action is needed. The page compares sessions, where it used to compare all requests of two periods, so its figures differ from those of the earlier page and of `compare`, which still counts requests. The charts by day and the list of largest shifts are gone; the measures the page no longer shows are in `compare`. The logs are read once more for the experiment identifiers, about half a minute per gigabyte, spread over the passes at the next session starts; `cc-insights scan --all` does it in one go.
+
+## To 0.13.0
+
+No action is needed. Start a new session to get the skill that offers a report.
+
+## To 0.12.0
+
+No action is needed. One command answers differently: `compare --project` now counts sessions that worked from a folder beneath the project, which it used to leave out.
+
+## To 0.10.0
+
+No action is needed. The logs are read once more for the new records, about half a minute per gigabyte, spread over the passes at the next session starts; `node helper/main.mts collect --all` does it in one go. A log that is already gone is read from its copy in the archive.
+
+## To 0.9.0
+
+From 0.8.x no action is needed: the pane works as before, and the archive fills from the next session start. Upgrading from 0.9.0, which kept the embedded files, needs none either: the next passes rewrite its copies without them. Run `archive images keep` before the next session starts if you want them kept.
+
+## From a project-only installation
+
+Verify that the plugin is enabled for your user account with `claude plugin list`, then run `claude plugin uninstall cc-insights@cc-insights-dev --scope local --keep-data` from that project.

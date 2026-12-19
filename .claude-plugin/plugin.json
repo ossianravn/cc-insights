@@ -1,6 +1,6 @@
 {
   "name": "cc-insights",
   "version": "0.14.1",
-  "description": "Local request-level token accounting for Claude Code.",
+  "description": "Find out what changed when Claude Code feels different: ask, compare your sessions, keep a report. Reads Claude Code's own logs on your computer.",
   "author": { "name": "Ossian Ravn" }
 }
