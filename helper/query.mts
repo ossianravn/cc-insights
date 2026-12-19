@@ -9,8 +9,6 @@ import { promptSections } from './sent.mts';
 // connection, and holds the two answers that must not depend on anyone writing correct SQL:
 // what changed since a date, and how two request shapes differ.
 
-const viewNames = ['requests', 'tool_calls', 'conversations', 'days', 'shapes', 'shape_parts', 'setups', 'changes'] as const;
-
 // Makes the views on this connection and then lets it read only.
 export function withViews(db: DatabaseSync): DatabaseSync {
   db.exec(readFileSync(join(import.meta.dirname, '..', 'db', 'views.sql'), 'utf8'));
@@ -18,9 +16,10 @@ export function withViews(db: DatabaseSync): DatabaseSync {
   return db;
 }
 
+// The views this connection has, in the order of db/views.sql.
 export function describeViews(db: DatabaseSync) {
-  return viewNames.map(name => ({
-    view: name,
+  return db.prepare("SELECT name FROM temp.sqlite_schema WHERE type = 'view' ORDER BY rowid").all().map(({ name }) => ({
+    view: String(name),
     columns: db.prepare(`SELECT name FROM pragma_table_info('${name}')`).all().map(column => String(column.name)),
   }));
 }
