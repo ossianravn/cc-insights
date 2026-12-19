@@ -1,33 +1,134 @@
-# The overview page and reports
+# Compare sessions page and reports
 
-## The overview page
+The plugin makes two kinds of pages. The Compare sessions page shows your sessions in charts. A report keeps the answer to one question. Both are HTML files on your computer.
 
-You can also look at your sessions instead of asking about them. Say "show me the Claude Code overview", or start the skill by name with `/cc-insights:overview`: it builds a page and opens it in your browser.
+## Open the Compare sessions page
 
-The page compares sessions. Choose at the top what to set against what:
+In Claude Code, type "Show me the Claude Code overview", or type this command:
 
-- **Periods**: before and since an update of Claude Code, or the last 7, 14 or 30 days against those before.
-- **Thinking levels**: low, medium, high, xhigh and max beside each other.
-- **Experiments**: Claude Code gives some sessions an identifier. They are set against the sessions without one from the same days. The logs do not say what an identifier switches on.
+```text
+/cc-insights:overview
+```
 
-Then choose a model, a thinking level, a project and a measure. The line beside the measure gives the answer. Below it, each group has a row with one dot per session and its typical session marked, and **When** shows the same sessions on their days under the updates of Claude Code. Point at a dot, tap it, or use the arrow keys on a row, to read a session. **Every measure** shows all the measures at once; choose one to see it in the charts.
+Claude opens the page in your browser. The top of the page shows when it was made. To include newer sessions, ask Claude for the page again. If a part of your history is missing, first ask Claude to run `cc-insights scan --all`.
 
-Further down, **What changed** lists the changes of each day, with Claude Code's own apart from those of your setup. **Ask Claude** words a question about what you are looking at, to copy into a session, and **What this rests on** says which sessions count.
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/compare-dark.webp">
+  <img alt="The Compare sessions page with example data. The comparison is Since 9.4.0, the model is Opus 5.5 and the thinking level is Xhigh. The measure is Output per request, and the result is 41% higher since 9.4.0. Each session is a dot." src="images/compare-light.webp">
+</picture>
+</p>
 
-A session counts once, however long it is, and needs at least 20 requests by the main agent. A difference is called clear only when the sessions themselves lie apart, and only between groups of at least five. It says that they differ, not why.
+## Compare groups of sessions
 
-When the sessions of two groups did not start alike, a note under the answer says so and names the context each began with. It appears when the typical first request of one group carried at least a quarter more context than that of the other. The difference may then come from your own setup, or from another kind of session.
+1. Select a comparison: **Periods**, **Thinking levels** or **Experiments**.
+2. Select the days, the model, the thinking level and the project.
+3. Select a measure, such as **Output per request**.
 
-**The page is private.** It is one file, `pages/overview.html` in the data folder, and it needs no server and no connection. It holds numbers for each request and the names of your projects, tools, skills and instruction files, and no text from your conversations. It does not follow new requests by itself: build it again for that.
+| Comparison | Groups |
+| --- | --- |
+| Periods | Before and since an update of Claude Code, or the last 7, 14 or 30 days and the days before them. Both groups cover the same number of days. |
+| Thinking levels | One group for each level: low, medium, high, xhigh and max |
+| Experiments | One group for each [experiment marker](#experiment-markers), and the sessions without a marker |
 
-## Reports
+To compare the days before and after another date, ask Claude. The command [`cc-insights compare`](command.md#compare-two-periods) accepts all dates.
 
-The answer to a question can be saved as a page. Ask as before and add that you want a report:
+The text beside the measure shows the result:
 
-> My context seems to fill up sooner than a few weeks ago. Find out whether something changed, and save the answer as a report I can attach to a bug report.
+| Text | Meaning |
+| --- | --- |
+| 41% higher since 9.4.0 | The sessions in one group usually have higher values than the sessions in the other group. The typical values are at least 10% apart, or 1 point for a percentage. |
+| no clear difference | The difference is smaller, or it can be a coincidence. |
+| too few sessions to tell | A group has fewer than five sessions. |
+| one level only | All sessions have the same thinking level. |
+| no session with a marker | The sessions in these days have no experiment marker. |
+| no marker recorded | The logs of these sessions contain no information about experiments. |
+| no sessions with these choices | Select other days, or another model, level or project. |
 
-The agent writes the words and names the queries. `cc-insights report` runs the queries and draws the page, so the figures come from your logs and are not typed. Each claim stands with its figures and its query, and says whether it is recorded or inferred. A number in the text that no figure on the page shows is pointed out to the agent. The page ends with what the logs do not show.
+Sometimes the page also shows **Started differently**. The sessions of one group then began with at least 25% more context. The difference in the result can come from your setup, such as a new MCP server, or from another type of work.
 
-Reports are kept in the `reports` folder of the data folder, each as a page and a `.json` file. The `.json` holds the figures as they were: change its words and run `cc-insights report` on it, and the same report is drawn again. The same question asked again on the same day replaces the report.
+## Read the charts
 
-**The report is private, like the overview page. To share one,** ask for a version to share, or add `--share`. It also writes a page and a Markdown file without the names of your projects, folders, plugins and MCP servers; your figures, the models and the versions of Claude Code stay in. If the text or a table still holds one of those names, your user name, a path, an email address or an identifier, the shared files are not written, and the command says where it stands. It knows the names in your logs and no others: a customer mentioned only in the text is not caught, so read the file before you send it. cc-insights sends nothing itself.
+- Each dot is one session. Point to a dot, or tap it, to see the project, the date, the number of requests and the Claude Code version.
+- The vertical line and the **Typical** column show the median of the group.
+- **When** shows the same sessions by date, with the updates of Claude Code.
+
+With the keyboard, select a row and press the left or right arrow key to go through its sessions.
+
+A request is one call to the model. One message from you usually starts several requests. The page includes sessions with 20 or more requests by the main agent. Each session has one value for each measure, so a long session and a short session count the same.
+
+Below the charts are these sections:
+
+| Section | Content |
+| --- | --- |
+| Every measure | The typical value of each measure for each group. Select a measure to show it in the charts. |
+| What changed | The changes to Claude Code and to your setup, by date. Select a day to see the details. |
+| Ask Claude | A question about the comparison on the screen. Copy it and paste it into Claude Code. |
+| Saved reports | Links to your reports |
+| What this rests on | The number of sessions and requests, the dates, and the state of the logs and the archive |
+
+## Measures
+
+| Measure | Meaning |
+| --- | --- |
+| Output per request | Tokens in a response, including reasoning |
+| Reasoning per request | Tokens that Claude used for thinking |
+| Tool calls per request | Number of tool calls in a response |
+| Response time | Seconds from the request to the end of the response |
+| Output per second | Output tokens divided by response time |
+| Context per request | All tokens that were sent with a request |
+| Context of the first request | Context at the start of the session |
+| Context when compacted | Context size when Claude Code automatically replaced the conversation with a summary |
+| Context read from cache | Share of the context that came from the cache |
+| Failed tool calls | Share of the tool calls that returned an error |
+| System prompt, Tool definitions, Instruction files, Skill list, MCP server instructions | Size at the start of the session, in characters |
+| Deferred tool list | Size of the list of tools that Claude Code loads when Claude needs them, in characters |
+
+## Experiment markers
+
+Claude Code gives some sessions an experiment identifier. The page calls it a marker and shows its first six characters. Point to a dot to see the full identifier. The logs contain the identifier without a description.
+
+The page compares the sessions that have a marker with sessions from the same days that have no marker. If fewer than five sessions on these days have no marker, the page uses sessions from the days before or after.
+
+## Save a report
+
+Add "and save it as a report" to your question. For example:
+
+```text
+Does my context fill up faster than two weeks ago? Find out why, and save it as a report.
+```
+
+Claude writes the text, and the plugin adds the figures from your logs. The report opens in your browser. A report calls a session a conversation.
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/report-dark.webp">
+  <img alt="A report with example data. The question is: When did the context at the start of a session increase? The answer is: On 12 November, from about 24,000 to about 40,000 tokens. A chart shows the context of each session." src="images/report-light.webp">
+</picture>
+</p>
+
+A report contains:
+
+- the question and the answer
+- the findings, each with its figures and the query that made them
+- a label for each finding: **Recorded in the logs** or **Inferred from the figures**
+- a list of what the logs do not show
+
+The plugin saves two files in the `reports` folder of the [data folder](data.md#data-folder): the page, and a `.json` file with the text and the figures. If you ask the same question again on the same day, the new report replaces the first one.
+
+To change the text of a report, ask Claude to change it in the `.json` file and make the page again. The figures stay the same. To remove a report, delete its files.
+
+## Share a report
+
+Ask Claude for a version of the report to share. The plugin makes two more files, an HTML page and a Markdown file, with `-share` in their names.
+
+| Left out of the shared version | Included in the shared version |
+| --- | --- |
+| Names of projects and folders | Figures and charts |
+| Names of plugins and MCP servers | Names of models |
+| Your user name, file paths, email addresses and identifiers | Versions of Claude Code |
+
+The plugin removes these names from the lists and figures that it makes. In the text, it searches for them and tells Claude where they are. Claude then changes the text. The plugin makes the two files when the text has none of these names.
+
+> [!IMPORTANT]
+> Read the shared version before you send it. The plugin finds the names that are in your logs. It can miss the name of a customer, or a project with an ordinary name such as `dashboard`.

@@ -1,42 +1,199 @@
 # The cc-insights command
 
-The plugin puts `cc-insights` on the agent’s path, and Claude runs it when you ask a question. You can ask Claude to run any of these, or run the command yourself.
+`cc-insights` reads your Claude Code logs and shows figures and changes. Claude runs the command when you ask a question about your usage. You can also ask Claude to run a specific command:
 
-The command also runs by hand: `bin/cc-insights` in the plugin's folder (`bin\cc-insights.cmd` in PowerShell). Every verb prints JSON, and lines to read with `--text`.
+```text
+Run cc-insights changes --since 2026-11-10 --until 2026-11-20 --text
+```
 
-| Verb | What it does |
+This is the result with example data:
+
+```text
+What was sent is recorded from 2026-10-20T07:48:46Z to 2026-12-18T12:27:04Z (9,527 requests).
+
+2026-11-12
+  09:33  mcp server       tickets  added  2,600 characters
+  09:33  tool             24 tools of tickets  added  (+58,772 characters)  [with 9.2.0]
+
+2026-11-18
+  10:37  instruction file C:/work/web-shop/CLAUDE.md  changed  9,400 → 12,690 characters (+3,290)
+```
+
+`[with 9.2.0]` is the version of Claude Code at that time.
+
+Give the commands on this page to Claude. To type them in your own terminal, use [the full path of the command](#use-the-command-in-your-own-terminal).
+
+Each command prints JSON. Add `--text` to get lines of text. These words are in the results:
+
+- A **request** is one call to the model.
+- A **turn** is your message and all requests that answer it.
+- A **conversation** is a session.
+
+## Commands
+
+| Command | Result |
 | --- | --- |
-| `status` | What the answers rest on: the period covered, logs read, the archive, the last pass, and anything that needs attention |
-| `scan [--all]` | Read the logs now |
-| `changes [--since <date>] [--until <date>] [--kind <kind>] [--summary]` | What changed, in order; `--summary` counts per day |
-| `compare <earlier> <recent>` or `compare --around <date> [--days 7]` | Two periods on a fixed set of measures, each with mean, median and the number of requests or conversations behind it. Filters: `--model`, `--effort`, `--project`, `--scope main\|subagent`, `--experiment <id>\|none`. A project is a folder, by path or by name, with everything beneath it |
-| `shape-diff <hash> <hash>` | Two request shapes: what was added, removed and resized, and the changed lines |
-| `request <id>` | One request with its settings, shape, tool calls and the requests around it. For a failed tool call, the error that Claude received, read from the log or from its copy in the archive |
-| `sql "<select>"` | One read-only query against the views; `views` lists them |
-| `page [--open] [--out <file>]` | Build the [overview page](page-and-reports.md#the-overview-page); `--open` shows it in the browser |
-| `report <file.json> [--share] [--open]` | Save the answer to one question as a [report](page-and-reports.md#reports); `report --help` prints how to write the file |
-| `archive on\|off\|images keep\|images leave-out` | Whether copies of the logs are kept, with or without embedded files |
-| `backup <new file>` | Copy the database to a new file |
-| `rebuild <new file>` | Build a new database from the archive, beside the one in use |
+| `status` | The period, the number of requests, the logs, the archive, and problems that need attention |
+| `changes` | [Changes to Claude Code and to your setup](#list-changes), by date |
+| `shape-diff <hash> <hash>` | [The differences between two versions](#list-changes) of the system prompt and the tools |
+| `compare <earlier> <recent>` | [Two periods](#compare-two-periods) beside each other |
+| `request <id>` | [One request](#look-at-one-request), its tool calls and the reason why a call failed |
+| `sql "<select>"` | The result of [a database query](#query-the-database) |
+| `views` | The tables and columns for `sql` |
+| `page [--open] [--out <file>]` | The [Compare sessions page](page-and-reports.md). `--open` opens it in the browser. |
+| `report <file> [--share] [--open]` | A [report](page-and-reports.md#save-a-report). `report --help` describes the file. |
+| `scan [--all]` | Reads new logs now. `--all` reads until all logs are complete. |
+| `archive on`, `archive off` | Starts or stops the [archive](data.md#archive) |
+| `archive images keep`, `archive images leave-out` | Keeps images in the archive, or leaves them out |
+| `backup <new file>` | [A copy of the database](data.md#back-up-rebuild-or-export-the-database) |
+| `rebuild <new file>` | A new database, made from the archive |
+| `help` | A list of all commands and options |
 
-A period is a day or a first and a last day: `2026-12-01..2026-12-07`. Days follow your computer's time zone.
+A date has the form `2026-11-10`. Dates and days use the time zone of your computer. In JSON and in the text, a time that ends with `Z` is in UTC.
 
-## What compare measures
+For a file, give the full path, or a name to use the current folder.
 
-`compare` measures, per request: context, uncached input, cache read, cache write, output and reasoning tokens, tool calls and response seconds. As rates: the share of context read from cache, output tokens per second, failed tool calls, and requests per finished turn. For the context limit: the largest context each conversation reached, the context before and after each automatic compaction, and compactions per 1,000 requests. Per conversation that began in the period: the context of its first request, and the size of what it started with (system prompt, tool definitions, instruction files, skill list, MCP server instructions, deferred tool list). It also shows the mix of each period by model, effort, project, main agent or subagent, client version and experiment, and says where the periods differ, because a difference between two weeks is often a difference in what you were doing.
+The command first reads new logs if the last reading was more than ten minutes ago. Add `--no-scan` to get an answer without this step.
 
-## What changed, and how it is decided
+## List changes
 
-Three verbs answer from the record of [what was sent with each request](data.md#what-was-sent-with-each-request):
+| Option for `changes` | Effect |
+| --- | --- |
+| `--since <date>` | Starts the list on this day |
+| `--until <date>` | Ends the list on this day |
+| `--kind <kind>` | Shows one kind of change. You can use the option more than once. |
+| `--summary` | Shows the number of changes for each day |
 
-- `cc-insights changes --since 2026-12-01` lists what changed, in order: a new client version, a section of the system prompt or a tool definition that was added, changed or is no longer sent, a new beta flag or setting, a changed instruction file, MCP server or skill. `--until <date>` ends the period with that day, and `--kind tool` (repeatable) narrows it. A section or tool that is sent in several contents at once, because it follows the conversation or the setup, shows as a new variant with its sizes side by side, not as a growth.
-- `cc-insights shape-diff <hash> <hash>` compares two request shapes: what was added, removed and resized, and for each changed part the lines that differ. The wording is read from the log or from its copy in the archive; with neither, the names and sizes remain. `changes --text` prints the two hashes beside each change.
-- `cc-insights sql "<select>"` runs one read-only query against the views `requests`, `tool_calls`, `conversations`, `compactions`, `days`, `shapes`, `shape_parts`, `setups` and `changes`. `cc-insights views` lists their columns. The views are the stable way in; the tables behind them can change between versions.
+The kinds are `"client version"`, `model`, `"request setting"`, `"beta flag"`, `"system prompt"`, `tool`, `"instruction file"`, `"mcp server"` and `skill`. The client version is the version of Claude Code.
 
-A change is the first time something was sent, so everything in the first days of the records shows as new. A system prompt is followed per kind of request, because the main conversation and each kind of subagent have their own. "No longer sent" is said only of something that used to be sent as a rule and has been absent from at least 100 requests in at least 10 conversations.
+A change has the date when it first appears in your logs. On the first days of your history, everything is listed as new.
 
-## Good to know
+- **Added** or **changed** means that a request contained the new text for the first time.
+- **No longer sent** means that something was in most requests, and has been absent for at least 100 requests in 10 conversations.
+- **Variant** means that Claude Code uses two or more texts at the same time. For example, a tool description can depend on your plugins.
 
-- A question has the logs read first when the last pass is more than ten minutes old. `--no-scan` skips that.
-- The command needs Node.js 24 or later on the path, like the rest of the plugin, and says so when it is missing or older.
-- In PowerShell the command is started through `cmd`, which fills in `%NAME%` and drops double quotes inside an argument. Give such a query with `sql --file <path>` or pipe it to `sql -`. Bash passes arguments as written.
+### See the changed text
+
+Some changes show the word `shape-diff` and two hashes. Each hash is a code for one combination of system prompt and tools. To see what is different between them, use the two hashes:
+
+```text
+cc-insights shape-diff 10cccccccc 41cccccccc --text
+```
+
+The result lists what was added, changed and removed, with the changed lines. The command reads the lines from your logs or from the archive. `--no-wording` shows only names and sizes.
+
+## Compare two periods
+
+A period is one day, or a first day and a last day with two dots between them:
+
+```text
+cc-insights compare 2026-11-13..2026-11-19 2026-11-20..2026-11-26 --text
+```
+
+To compare the days before and after a date, use `--around`. `--days` sets the number of days on each side. The default is 7:
+
+```text
+cc-insights compare --around 2026-11-20 --days 7 --text
+```
+
+This is a part of the result with example data. `n` is the number of requests:
+
+```text
+Per request            earlier mean  median    n  recent mean  median    n  change in mean     in median  n counts
+---------------------  ------------  ------  ---  -----------  ------  ---  --------------  ------------  --------
+context tokens               90,505  82,768  897       89,667  83,415  765      -838 (-1%)    +647 (+1%)  requests
+output tokens                   703     514  897          701     491  765     -2.22 (-0%)   -23.0 (-4%)  requests
+response seconds               10.9    8.29  897         10.9    7.97  765     -0.00 (-0%)   -0.32 (-4%)  requests
+```
+
+| Filter | Includes |
+| --- | --- |
+| `--model <model>` | One model, such as `claude-opus-5-5` |
+| `--effort <level>` | One thinking level: `low`, `medium`, `high`, `xhigh` or `max` |
+| `--project <folder>` | One project folder and its subfolders. Use the path or the name. |
+| `--scope main` or `--scope subagent` | Requests by the main agent, or by subagents |
+| `--experiment <id>` or `--experiment none` | Conversations with one experiment identifier, or without one. Use the full identifier, from the end of the result. |
+
+The result contains:
+
+- **Per request:** tokens for context, input, cache, output and reasoning, the number of tool calls, and response time
+- **Rates:** context read from the cache, output tokens per second, failed tool calls, and requests per turn
+- **Context limit:** the largest context of each conversation, and the context before and after each automatic compaction
+- **Start of a conversation:** the context of the first request, and the sizes of the system prompt, tools, instruction files, skills and MCP servers
+- **Mix of requests:** the share of each model, thinking level, project, Claude Code version and experiment
+
+A few very large requests can change the mean. They have little effect on the median. A `*` shows that a figure comes from fewer than 30 values.
+
+If the mix is different in the two periods, the command suggests a filter. The figures then compare the same type of work.
+
+To find out if a difference is clear, use the [Compare sessions page](page-and-reports.md#compare-groups-of-sessions). It compares sessions, and `compare` compares requests, so the figures are different.
+
+## Look at one request
+
+`request` shows the settings, the tokens, the tool calls and the requests before and after. For a failed tool call, it also shows the error message. The message can contain private text, and becomes part of your session when Claude runs the command.
+
+To find the requests with failed tool calls, use this query:
+
+```text
+cc-insights sql "SELECT at, name, request FROM tool_calls WHERE outcome = 'reported_error' ORDER BY at DESC LIMIT 5" --text
+```
+
+Then use an id from the column `request`:
+
+```text
+cc-insights request <id> --text
+```
+
+## Query the database
+
+`sql` runs one `SELECT` query. For example:
+
+```text
+cc-insights sql "SELECT name, count(*) AS calls, sum(outcome = 'reported_error') AS failed FROM tool_calls GROUP BY name ORDER BY calls DESC LIMIT 5" --text
+```
+
+```text
+name   calls  failed
+-----  -----  ------
+Read   4064   95
+Bash   3677   78
+Edit   3101   72
+Grep   1502   35
+Write  527    14
+```
+
+| Table | One row for each |
+| --- | --- |
+| `requests` | Response from a model, with its tokens, time and settings |
+| `tool_calls` | Tool call, with its size and outcome |
+| `conversations` | Conversation, with its totals and its cost |
+| `compactions` | Compaction, with the context before and after |
+| `days` | Day, with its totals |
+| `changes` | Change to Claude Code or to your setup |
+| `setups` | Instruction file, skill list or MCP server of a conversation |
+| `shapes` | Combination of system prompt and tools |
+| `shape_parts` | Section of a system prompt, or tool, in a combination |
+
+`cc-insights views --text` lists the columns. These tables keep their names when the plugin is updated.
+
+The result has at most 200 rows. To get more, add `--limit <rows>`.
+
+In PowerShell, a query that contains `%` or `"` can change before it reaches the command. Save the query in a file, and use the file:
+
+```text
+cc-insights sql --file query.sql --text
+```
+
+## Use the command in your own terminal
+
+In Claude Code, the command is available to Claude as `cc-insights`. In your own terminal, use its full path:
+
+1. Find the folder of the plugin. Run this command and look for `installPath` under `cc-insights`:
+
+   ```sh
+   claude plugin list --json
+   ```
+
+2. Run `bin/cc-insights` in that folder. In PowerShell, run `bin\cc-insights.cmd`.
+
+The folder changes when you update the plugin.

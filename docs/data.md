@@ -1,48 +1,136 @@
-# What is stored, and where
+# Stored data
 
-## Data location
+This page describes the data that the plugin reads and stores. It also describes how to change, copy and delete that data.
 
-On Windows, the database defaults to `%LOCALAPPDATA%/cc-insights/insights.sqlite`. On macOS the folder is `~/Library/Application Support/cc-insights`, and on Linux `~/.local/share/cc-insights`, or `cc-insights` in `XDG_DATA_HOME` when that is set. Set `CC_INSIGHTS_DATA_DIR` to an absolute directory to override the default. The ledger stores usage counts, timestamps, model and configuration metadata, stable tool names and IDs, and the length in characters of each tool call and result. It omits prompt text, response text, tool arguments and tool results.
+## Data folder
 
-`cc-insights request <id>` shows the error text of a failed tool call. The command reads the text from the log, or from its copy in the archive, each time you ask. The error can quote a command or a file.
+| System | Folder |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\cc-insights` |
+| macOS | `~/Library/Application Support/cc-insights` |
+| Linux | `~/.local/share/cc-insights`, or `$XDG_DATA_HOME/cc-insights` |
 
-## Which logs are read
+| File or folder | Content |
+| --- | --- |
+| `insights.sqlite` | The database |
+| `archive` | Compressed copies of your Claude Code logs |
+| `pages` | The Compare sessions page |
+| `reports` | Your saved reports |
+| `settings.json` | Your settings for the archive |
 
-Insights reads the logs of Claude Code in `~/.claude/projects`, or in the `projects` folder of `CLAUDE_CONFIG_DIR` when that is set. To read logs from more folders, set the environment variable `CC_INSIGHTS_ROOTS` to the absolute paths. Separate them with `;` on Windows and with `:` on macOS and Linux. Insights remembers the folders in the database.
+The plugin keeps these files on your computer.
+
+When you ask Claude a question, the figures and names in the answer become part of your session. If you ask why a tool call failed, the error message does too. Claude Code sends your session to Anthropic.
+
+## Database
+
+The database contains:
+
+- **Figures:** the tokens, time and size of each request and tool call, compactions, and the session cost that Claude Code calculates
+- **Names:** project folders, models, tools, skills, MCP servers, instruction files and the headings in the system prompt
+- **Settings:** thinking level, maximum output, beta flags, cache settings and experiment identifiers
+- **Hashes:** short codes that show when a text changed
+
+The text of your conversations is in the logs and the archive. The plugin reads it there when you ask for an error message or for the lines that changed in a system prompt.
+
+Response times, request settings, and the sizes of the system prompt and the tools are available from October 2026. Claude Code writes them to its logs from that month. For older sessions, these figures are empty.
+
+## Archive
+
+Claude Code deletes its logs after 30 days by default. The plugin keeps a compressed copy of each log, and the copy stays when Claude Code deletes the log.
+
+> [!IMPORTANT]
+> The copies contain the text of your conversations: your messages, the answers from Claude and the results of tools.
+
+The archive uses about 6% of the size of the logs. The plugin replaces images and other embedded files with a short marker. If you keep them, the archive uses about 25%.
+
+| To do this | Ask Claude to run |
+| --- | --- |
+| See the size of the archive | `cc-insights status` |
+| Stop the copying | `cc-insights archive off` |
+| Start the copying again | `cc-insights archive on` |
+| Keep images and other embedded files | `cc-insights archive images keep` |
+| Leave them out again | `cc-insights archive images leave-out` |
+
+The copies stay until you delete them. To delete them, first stop the copying. Then delete the `archive` folder.
+
+If you change the setting for images, the plugin also updates the existing copies. It can restore an image while Claude Code still has the log.
+
+Claude Code stores large tool results outside the log files. The archive contains only the log files.
+
+## When the plugin reads the logs
+
+- **When a session starts.** The plugin reads new logs in the background, for at most one minute.
+- **When you ask a question.** The plugin first reads new logs if the last reading was more than ten minutes ago.
+- **When you run `cc-insights scan`.** Add `--all` to read until all logs are complete.
+
+The first reading takes up to one minute for each gigabyte of logs. Later readings usually take less than a second.
+
+## If new sessions are missing
+
+1. Ask Claude to run `cc-insights status --text`. If the answer says that Node.js is missing or too old, install [Node.js 24](https://nodejs.org/en/download) or later. Then restart Claude Code.
+2. Follow the instructions under **Needs attention**.
+3. Look at the line that starts with **Hook**. It shows when the plugin last read the logs at the start of a session. If the line has no date, run `claude plugin list` in a terminal and make sure that the plugin is enabled.
+
+## Log folders
+
+The plugin reads the logs in `~/.claude/projects`. If `CLAUDE_CONFIG_DIR` is set, it reads the `projects` folder there.
+
+To read more folders, set the environment variable `CC_INSIGHTS_ROOTS` to their full paths. Put `;` between the paths on Windows, and `:` on macOS and Linux. The plugin remembers the folders.
 
 Windows and WSL each have their own logs, database and archive.
 
-## What was sent with each request
+## Environment variables
 
-From 0.10.0, the database also records what Claude Code sent with each request, for the requests whose logs hold it (Claude Code writes these records since October 2026):
+| Variable | Value |
+| --- | --- |
+| `CC_INSIGHTS_DATA_DIR` | The full path of another data folder |
+| `CC_INSIGHTS_ROOTS` | The full paths of more log folders |
+| `CC_INSIGHTS_ARCHIVE` | `off` stops the archive, also after `cc-insights archive on` |
+| `CC_INSIGHTS_ARCHIVE_IMAGES` | `keep` keeps images and other embedded files in the archive |
 
-- **Request settings:** model, effort, maximum output, thinking, context management, beta flags and cache marks.
-- **Request shapes:** every combination of system prompt and tool definitions that was sent, with the size of each section of the system prompt and of each tool definition, and where each tool comes from (built in, an MCP server or a plugin).
-- **Setup of a conversation:** instruction files, the skills listed and the MCP servers, each with its size and a hash.
-- Speed, service tier and cache lifetime of each response, compactions, and Claude Code's own cost figure for a session.
-- **Experiment**, from 0.14.0: the identifier Claude Code gave a session, or that it gave none.
+Add them under `env` in the settings of Claude Code, `~/.claude/settings.json`. For example:
 
-The database holds names, sizes, hashes and times: the headings of the system prompt's sections, tool names, the paths of instruction files, skill and server names. It holds none of their wording.
+```json
+{
+  "env": {
+    "CC_INSIGHTS_ARCHIVE": "off"
+  }
+}
+```
 
-## The log archive
+Then start a new session.
 
-From 0.9.0, Insights also keeps a compressed copy of every Claude Code log file in the `archive` folder beside the database, and keeps it after Claude Code deletes the original. **The copies hold the text of the logs: your prompts, Claude's answers and tool results.** Images and other files embedded in the logs are left out unless you ask to keep them. The copies stay on your computer. The database above still stores none of that text.
+## Back up, rebuild or export the database
 
-The archive exists because the log format is internal to Claude Code and changes between versions. With the copies, a later version of Insights can read records from old logs that this version does not understand yet, and the database can be built again from scratch.
+Ask Claude to run one of these commands:
 
-- A hook starts one pass in the background when a session starts. It indexes what the logs gained and copies the logs that changed. A pass with nothing new takes under a second. The first pass after upgrading copies all existing logs, about ten seconds per gigabyte, for at most a minute per session start.
-- Expect the archive to take about 6 percent of the logs' size.
-- About half of the bytes in the logs are images and PDFs that were pasted, read or returned by a tool, stored as text that does not compress. A copy replaces each with a marker holding its length and hash (`cc-insights:left-out:base64:<length>:sha256:<hash>`) and is otherwise the log byte for byte. `cc-insights archive images keep` keeps them instead, at about a quarter of the logs' size, and `cc-insights archive images leave-out` goes back. After a change the next passes bring the copies into the chosen form; an image that was left out comes back only while Claude Code still has the log.
-- `cc-insights status` shows how much is stored and what the last pass did.
-- `cc-insights archive off` stops the copying, and `cc-insights archive on` resumes it. Turning it off keeps the copies already made; delete the `archive` folder to remove them. Set the environment variable `CC_INSIGHTS_ARCHIVE` to `off` before installing to have none made.
-- `cc-insights scan` runs a pass by hand, and `cc-insights scan --all` works until nothing is left.
+| Command | Result |
+| --- | --- |
+| `cc-insights backup <new file>` | A copy of the database. You can make it while Claude Code is open. |
+| `cc-insights rebuild <new file>` | A new database, made from the archive. The current database stays the same. |
+| `cc-insights sql "SELECT * FROM requests" --limit 1000000 > requests.json` | A JSON file with all requests. The database has [more tables](command.md#query-the-database). |
 
-The hook starts `node` from the path of the Claude Code process. Where `node` is missing the hook fails without a message and nothing is archived, which `cc-insights status` shows as no last pass.
+A rebuilt database contains the requests from the logs in the archive. Your current database can also contain older requests, so keep it. If a copy in the archive is damaged, the command shows its name and continues.
 
-The archive covers the `.jsonl` logs. Files Claude Code stores beside them, such as large tool outputs, are not copied. Uninstalling the plugin removes neither the database nor the archive; delete the data folder to remove both.
+To use a backup or a rebuilt database:
 
-## Copy or rebuild the database
+1. Close all Claude Code sessions.
+2. In the [data folder](#data-folder), move the files that start with `insights.sqlite` to another folder.
+3. Copy the new file to the data folder, and name it `insights.sqlite`.
 
-- `cc-insights backup <new file>` copies the database to a new file. It works while Claude Code is open.
-- `cc-insights rebuild <new file>` builds a new database from the archive. The database in use stays as it is. If a copy in the archive is damaged, the command leaves it out and names it.
-- `cc-insights sql "SELECT * FROM requests" --limit 1000000` prints every request as JSON. `cc-insights views` lists what else you can export.
+## Delete the data
+
+The data stays when you uninstall the plugin.
+
+> [!WARNING]
+> The data folder can contain the only copy of your older logs.
+
+1. Uninstall the plugin:
+
+   ```sh
+   claude plugin uninstall cc-insights@cc-insights-dev
+   ```
+
+2. Close all Claude Code sessions.
+3. Delete the [data folder](#data-folder).
