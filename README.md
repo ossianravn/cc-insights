@@ -114,7 +114,6 @@ The data stays when you uninstall the plugin. To remove it, delete the `cc-insig
 - [Stored data](docs/data.md)
 - [Upgrade notes](docs/upgrading.md)
 - [Development](docs/development.md)
-- [The `/cc-insights` pane](docs/pane.md), an older interface that a later version will remove
 - [Report a problem](https://github.com/ossianravn/cc-insights/issues)
 
 Claude Code Insights is an independent project.

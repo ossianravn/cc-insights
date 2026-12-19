@@ -1,13 +1,8 @@
-import { mkdirSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { backup, DatabaseSync } from 'node:sqlite';
 import { URL } from 'node:url';
-import type { AppendBatch, Observation } from '../core/observations.ts';
-import { readCachedAssignment } from './assignment.mts';
-import { effortReport } from './effort-report.mts';
-import { writeConfiguration, writeDiagnostics } from './request-evidence.mts';
-import { allRequests } from './request-filter.mts';
 
 const baseMigration = new URL('../db/migrations/001-ledger.sql', import.meta.url);
 const migrations = [
@@ -89,114 +84,30 @@ export function openLedger(path: string): DatabaseSync {
   }
 }
 
-function insertObservation(db: DatabaseSync, sessionId: string, event: Observation, entrypoint: string | null): void {
-  switch (event.kind) {
-    case 'configuration':
-      writeConfiguration(db, sessionId, event.sample, entrypoint);
-      return;
-    case 'step': {
-      const { usage } = event;
-      db.prepare(`
-        INSERT INTO model_steps (
-          session_id, turn_id, agent_key, step_index, requested_model, reported_model, effort,
-          started_at, ended_at, stop_reason, input_tokens, cache_read_tokens, cache_write_tokens,
-          output_tokens, reasoning_tokens, proposed_tools
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (session_id, turn_id, agent_key, step_index) DO UPDATE SET
-          requested_model = excluded.requested_model,
-          reported_model = excluded.reported_model,
-          effort = excluded.effort,
-          ended_at = excluded.ended_at,
-          stop_reason = excluded.stop_reason,
-          input_tokens = excluded.input_tokens,
-          cache_read_tokens = excluded.cache_read_tokens,
-          cache_write_tokens = excluded.cache_write_tokens,
-          output_tokens = excluded.output_tokens,
-          reasoning_tokens = excluded.reasoning_tokens,
-          proposed_tools = excluded.proposed_tools
-        WHERE model_steps.stop_reason IS NULL AND excluded.stop_reason IS NOT NULL
-      `).run(
-        sessionId, event.turnId, event.agentId ?? '', event.index, event.requestedModel,
-        event.reportedModel, event.effort === null ? null : JSON.stringify(event.effort),
-        event.startedAt, event.endedAt, event.stopReason, usage?.input ?? null,
-        usage?.cacheRead ?? null, usage?.cacheWrite ?? null, usage?.output ?? null,
-        usage?.reasoning ?? null, JSON.stringify(event.proposedTools),
-      );
-      if(event.proposalNames&&event.stopReason!==null){
-        db.prepare(`INSERT OR IGNORE INTO native_proposals SELECT id,?,? FROM model_steps
-          WHERE session_id=? AND turn_id=? AND agent_key=? AND step_index=?`).run(
-          JSON.stringify(event.proposalNames),Number(event.proposalsComplete===true&&event.proposalNames.length===event.proposedTools.length),
-          sessionId,event.turnId,event.agentId??'',event.index)
+// A copy of the ledger in one new file, taken while the ledger is in use.
+export async function backupLedger(source: string, destination: string) {
+  if (!existsSync(source)) throw new Error(`There is no database at ${source}.`);
+  const target = resolve(destination);
+  if (existsSync(target)) throw new Error(`${target} exists. Name a new file for the copy.`);
+  const db = new DatabaseSync(source, { readOnly: true });
+  try {
+    closeSync(openSync(target, 'wx'));
+    try {
+      await backup(db, target);
+      const copy = new DatabaseSync(target);
+      try {
+        if (copy.prepare('PRAGMA journal_mode = DELETE').get()?.journal_mode !== 'delete') {
+          throw new Error('Could not close the copy as a single file.');
+        }
+      } finally {
+        copy.close();
       }
-      if (event.observedEffort !== undefined || event.effortSource !== undefined) {
-        db.prepare(`
-          INSERT INTO native_effort_evidence (native_id, observed_effort, source)
-          SELECT id, ?, ? FROM model_steps WHERE session_id = ? AND turn_id = ? AND agent_key = ? AND step_index = ?
-          ON CONFLICT DO NOTHING
-        `).run(event.observedEffort == null ? null : JSON.stringify(event.observedEffort),
-          event.effortSource ?? 'hook_observed', sessionId, event.turnId, event.agentId ?? '', event.index);
-      }
-      return;
+    } catch (error) {
+      unlinkSync(target);
+      throw error;
     }
-    case 'turn':
-      db.prepare(`
-        INSERT INTO turns (session_id, turn_id, agent_key, ended_at, duration_ms, reason)
-        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (session_id, turn_id, agent_key) DO NOTHING
-      `).run(sessionId, event.turnId, event.agentId ?? '', event.endedAt, event.durationMs, event.reason);
-      return;
-    case 'tool':
-      db.prepare(`
-        INSERT INTO tool_calls (session_id, tool_use_id, turn_id, agent_id, name, outcome, started_at, ended_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (session_id, tool_use_id) DO NOTHING
-      `).run(
-        sessionId, event.toolUseId, event.turnId, event.agentId, event.name,
-        event.outcome, event.startedAt, event.endedAt,
-      );
-      if(event.ran!==undefined)db.prepare('INSERT OR IGNORE INTO execution_stage VALUES(?,?,?)')
-        .run(sessionId,event.toolUseId,+event.ran);
+    return { path: target };
+  } finally {
+    db.close();
   }
-}
-
-export function appendBatch(db: DatabaseSync, batch: AppendBatch, trackCapture = false): void {
-  const observed = batch.observations.map(event => ({
-    event,
-    assignment: event.kind === 'step' && event.diagnostics
-      ? readCachedAssignment(event.reportedModel ?? event.requestedModel, batch.entrypoint, Date.now()) : null,
-  }));
-  transaction(db, () => {
-    db.prepare(`
-      INSERT INTO sessions (session_id, entrypoint) VALUES (?, ?)
-      ON CONFLICT (session_id) DO UPDATE SET entrypoint = COALESCE(sessions.entrypoint, excluded.entrypoint)
-    `).run(batch.sessionId, batch.entrypoint);
-    for (const { event, assignment } of observed) {
-      insertObservation(db, batch.sessionId, event, batch.entrypoint);
-      if (event.kind === 'step' && assignment) writeDiagnostics(db, batch.sessionId, event, assignment, batch.entrypoint);
-    }
-    if (trackCapture) {
-      db.prepare(`
-        INSERT INTO capture_state (session_id, last_write_at) VALUES (?, ?)
-        ON CONFLICT (session_id) DO UPDATE SET last_write_at = excluded.last_write_at
-      `).run(batch.sessionId, Date.now());
-    }
-  });
-}
-
-export function report(db: DatabaseSync, sessionId: string | null) {
-  const filter = 'WHERE (? IS NULL OR session_id = ?)';
-  return transaction(db, () => ({
-    version: 1,
-    sessionId,
-    ...effortReport(db, { ...allRequests, sessionId }),
-    turns: db.prepare(`
-      SELECT reason, COUNT(*) AS count FROM turns LEFT JOIN session_accounting USING (session_id)
-      ${filter} AND COALESCE(source, 'native') = 'native' GROUP BY reason ORDER BY reason
-    `).all(sessionId, sessionId),
-    tools: db.prepare(`
-      SELECT name, outcome, COUNT(*) AS count FROM ledger_tool_outcomes ${filter}
-      GROUP BY name, outcome ORDER BY name, outcome
-    `).all(sessionId, sessionId),
-    unfinishedSteps: db.prepare(`
-      SELECT COUNT(*) AS count FROM model_steps ${filter} AND stop_reason IS NULL
-    `).get(sessionId, sessionId)?.count,
-  }), 'read');
 }

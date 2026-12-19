@@ -5,7 +5,6 @@ import type { DatabaseSync } from 'node:sqlite';
 import { checkpoint, fileUnchanged, openedSnapshot, readBatch } from './history-file.mts';
 import { transcriptParserVersion } from './history-parser.mts';
 import { historyWriter } from './history-writer.mts';
-import { reconcileImportedTranscripts } from './history-lifecycle.mts';
 import { transaction } from './ledger.mts';
 
 type Status = 'complete' | 'partial' | 'pending' | 'missing' | 'changed';
@@ -197,8 +196,7 @@ function discover(inputs: readonly string[], known: Set<string>) {
 }
 
 // `beforeEach` runs before every log: the collector renews its lease there, since a long index would outlast it.
-export function importHistory(db: DatabaseSync, paths: readonly string[], reconcileSources = true, deadline=Infinity,
-    beforeEach?: () => void) {
+export function importHistory(db: DatabaseSync, paths: readonly string[], deadline = Infinity, beforeEach?: () => void) {
   const known = new Set<string>();
   for (const row of db.prepare('SELECT path FROM ingestion_cursors').iterate()) {
     if (typeof row.path === 'string') known.add(row.path);
@@ -232,27 +230,5 @@ export function importHistory(db: DatabaseSync, paths: readonly string[], reconc
       }
     });
   }
-  if (reconcileSources) reconcileImportedTranscripts(db, sources.paths);
   return { ...result, missing: sources.missing.size };
-}
-
-export function importStatus(db: DatabaseSync) {
-  return transaction(db, () => ({
-    parserVersion: transcriptParserVersion,
-    files: db.prepare(`
-      SELECT status, COUNT(*) AS files, SUM(committed_bytes) AS committed_bytes, SUM(invalid_rows) AS invalid_rows
-      FROM ingestion_cursors GROUP BY status ORDER BY status
-    `).all(),
-    responses: db.prepare(`
-      SELECT COUNT(stop_reason) AS finalized, COUNT(*) - COUNT(stop_reason) AS unfinished,
-             COALESCE(SUM(ownership_conflict), 0) AS ownership_conflicts
-      FROM transcript_responses
-    `).get(),
-    counted: db.prepare("SELECT COUNT(*) AS count FROM ledger_requests WHERE identity_source = 'transcript_response'").get()?.count,
-    nativeSessionsWithImportedEvidence: db.prepare(`
-      SELECT COUNT(DISTINCT log.owner_session_id) AS count FROM transcript_responses AS log
-      JOIN session_accounting AS accounting ON accounting.session_id = log.owner_session_id
-      WHERE log.stop_reason IS NOT NULL AND accounting.source = 'native'
-    `).get()?.count,
-  }), 'read');
 }

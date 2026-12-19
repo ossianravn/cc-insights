@@ -1,10 +1,15 @@
 {
-  "extends": "./.claude-plugin/types/tsconfig.json",
   "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2023"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "skipLibCheck": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "typeRoots": ["./.claude-plugin/types", "./node_modules/@types"],
-    "types": ["claude-code", "claude-code-tools", "claude-code-mcp", "node"]
+    "types": ["node"]
   },
-  "include": ["core", "helper", "hooks", "probes", "tests"]
+  "include": ["helper", "probes", "tests"]
 }

@@ -2,7 +2,15 @@
 
 ## Data location
 
-On Windows, the database defaults to `%LOCALAPPDATA%/cc-insights/insights.sqlite`. On macOS the folder is `~/Library/Application Support/cc-insights`, and on Linux `~/.local/share/cc-insights`, or `cc-insights` in `XDG_DATA_HOME` when that is set. Set `CC_INSIGHTS_DATA_DIR` to an absolute directory to override the default. The ledger stores usage counts, timestamps, model and configuration metadata, stable tool names and IDs, and the length in characters of each tool call and result. It omits prompt text, response text, tool arguments and tool results. When you open a request with a failed call, Explore reads that call's error from its local transcript and shows it. The error can quote a command or a file. It is read again each time and never stored in the ledger, the page cache or a saved investigation.
+On Windows, the database defaults to `%LOCALAPPDATA%/cc-insights/insights.sqlite`. On macOS the folder is `~/Library/Application Support/cc-insights`, and on Linux `~/.local/share/cc-insights`, or `cc-insights` in `XDG_DATA_HOME` when that is set. Set `CC_INSIGHTS_DATA_DIR` to an absolute directory to override the default. The ledger stores usage counts, timestamps, model and configuration metadata, stable tool names and IDs, and the length in characters of each tool call and result. It omits prompt text, response text, tool arguments and tool results.
+
+`cc-insights request <id>` shows the error text of a failed tool call. The command reads the text from the log, or from its copy in the archive, each time you ask. The error can quote a command or a file.
+
+## Which logs are read
+
+Insights reads the logs of Claude Code in `~/.claude/projects`, or in the `projects` folder of `CLAUDE_CONFIG_DIR` when that is set. To read logs from more folders, set the environment variable `CC_INSIGHTS_ROOTS` to the absolute paths. Separate them with `;` on Windows and with `:` on macOS and Linux. Insights remembers the folders in the database.
+
+Windows and WSL each have their own logs, database and archive.
 
 ## What was sent with each request
 
@@ -24,12 +32,17 @@ The archive exists because the log format is internal to Claude Code and changes
 
 - A hook starts one pass in the background when a session starts. It indexes what the logs gained and copies the logs that changed. A pass with nothing new takes under a second. The first pass after upgrading copies all existing logs, about ten seconds per gigabyte, for at most a minute per session start.
 - Expect the archive to take about 6 percent of the logs' size.
-- About half of the bytes in the logs are images and PDFs that were pasted, read or returned by a tool, stored as text that does not compress. A copy replaces each with a marker holding its length and hash (`cc-insights:left-out:base64:<length>:sha256:<hash>`) and is otherwise the log byte for byte. `node helper/main.mts archive images keep` keeps them instead, at about a quarter of the logs' size, and `archive images leave-out` goes back. After a change the next passes bring the copies into the chosen form; an image that was left out comes back only while Claude Code still has the log.
-- `node helper/main.mts archive` shows how much is stored and what the last pass did.
-- `node helper/main.mts archive off` stops the copying, and `archive on` resumes it. Turning it off keeps the copies already made; delete the `archive` folder to remove them. Set the environment variable `CC_INSIGHTS_ARCHIVE` to `off` before installing to have none made.
-- `node helper/main.mts collect` runs a pass by hand, and `collect --all` works until nothing is left.
-- `node helper/main.mts rebuild <new-sqlite-file>` builds a new database from the archive alone. It does not touch the one in use.
+- About half of the bytes in the logs are images and PDFs that were pasted, read or returned by a tool, stored as text that does not compress. A copy replaces each with a marker holding its length and hash (`cc-insights:left-out:base64:<length>:sha256:<hash>`) and is otherwise the log byte for byte. `cc-insights archive images keep` keeps them instead, at about a quarter of the logs' size, and `cc-insights archive images leave-out` goes back. After a change the next passes bring the copies into the chosen form; an image that was left out comes back only while Claude Code still has the log.
+- `cc-insights status` shows how much is stored and what the last pass did.
+- `cc-insights archive off` stops the copying, and `cc-insights archive on` resumes it. Turning it off keeps the copies already made; delete the `archive` folder to remove them. Set the environment variable `CC_INSIGHTS_ARCHIVE` to `off` before installing to have none made.
+- `cc-insights scan` runs a pass by hand, and `cc-insights scan --all` works until nothing is left.
 
-The hook starts `node` from the path of the Claude Code process; `CC_INSIGHTS_NODE` applies to the pane only. Where `node` is missing the hook fails without a message and nothing is archived, which `archive` shows as no last pass.
+The hook starts `node` from the path of the Claude Code process. Where `node` is missing the hook fails without a message and nothing is archived, which `cc-insights status` shows as no last pass.
 
 The archive covers the `.jsonl` logs. Files Claude Code stores beside them, such as large tool outputs, are not copied. Uninstalling the plugin removes neither the database nor the archive; delete the data folder to remove both.
+
+## Copy or rebuild the database
+
+- `cc-insights backup <new file>` copies the database to a new file. It works while Claude Code is open.
+- `cc-insights rebuild <new file>` builds a new database from the archive. The database in use stays as it is. If a copy in the archive is damaged, the command leaves it out and names it.
+- `cc-insights sql "SELECT * FROM requests" --limit 1000000` prints every request as JSON. `cc-insights views` lists what else you can export.

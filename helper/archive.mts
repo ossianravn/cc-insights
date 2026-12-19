@@ -9,7 +9,6 @@ import { pipeline } from 'node:stream/promises';
 import type { DatabaseSync } from 'node:sqlite';
 import zlib from 'node:zlib';
 import { importFile } from './history-import.mts';
-import { reconcileImportedTranscripts } from './history-lifecycle.mts';
 import { historyWriter } from './history-writer.mts';
 import { openLedger, transaction } from './ledger.mts';
 
@@ -21,7 +20,7 @@ const packing = {
   [zlib.constants.ZSTD_c_enableLongDistanceMatching]: 1,
   [zlib.constants.ZSTD_c_windowLog]: windowLog,
 };
-const unpacking = { [zlib.constants.ZSTD_d_windowLogMax]: windowLog };
+export const unpacking = { [zlib.constants.ZSTD_d_windowLogMax]: windowLog };
 const incoming = '.incoming-';
 
 export const archiveFolder = (dataFolder: string) => join(dataFolder, 'archive');
@@ -340,25 +339,29 @@ export async function unpack(stored: string, destination: string) {
 
 // A new ledger from the archive alone. The live ledger is not opened.
 export async function rebuildLedger(folder: string, target: string) {
-  if (existsSync(target)) throw new Error('Choose a new file for the rebuilt ledger.');
+  if (existsSync(target)) throw new Error(`${target} exists. Name a new file for the rebuilt database.`);
+  if (!existsSync(folder)) throw new Error(`There is no archive at ${folder} to build from.`);
   const logs = archivedLogs(folder);
   const staging = mkdtempSync(join(dirname(target), 'rebuild-'));
   const db = openLedger(target);
   try {
     const write = historyWriter(db);
     const addRoot = db.prepare('INSERT OR IGNORE INTO history_sources (root) VALUES (?)');
+    const unreadable: string[] = [];
     let index = 0;
     for (const log of logs) {
       const unpacked = join(staging, `${index++}.jsonl`);
-      await unpack(log.stored, unpacked);
+      // One damaged copy must not keep the rest from being read.
+      try { await unpack(log.stored, unpacked); } catch { unreadable.push(log.stored); continue; }
       // Read the unpacked copy, record it under the path the log had.
       importFile(db, log.path, write, Infinity, unpacked);
       rmSync(unpacked, { force: true });
       addRoot.run(log.root);
     }
-    reconcileImportedTranscripts(db, [...new Set(logs.map(log => log.path))]);
-    const requests = db.prepare('SELECT count(*) AS n FROM ledger_requests').get()!.n;
-    return { path: target, copies: logs.length, logs: new Set(logs.map(log => log.path)).size, requests };
+    // Counted as the view `requests` counts them.
+    const requests = Number(db.prepare('SELECT count(*) AS n FROM transcript_responses WHERE stop_reason IS NOT NULL').get()!.n);
+    const read = logs.filter(log => !unreadable.includes(log.stored));
+    return { path: target, copies: read.length, logs: new Set(read.map(log => log.path)).size, requests, unreadable };
   } finally {
     db.close();
     rmSync(staging, { recursive: true, force: true });

@@ -1,5 +1,4 @@
-import type { TokenUsage } from '../core/observations.ts';
-import { isObject } from './protocol.mts';
+import { isObject, type TokenUsage } from './protocol.mts';
 import { parseSentRecord, responseDetails, type ResponseDetails, type SentRecord } from './sent.mts';
 import { contentSize, metadataText, reportedUsage, transcriptProposals } from './transcript-schema.mts';
 

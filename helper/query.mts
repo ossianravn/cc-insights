@@ -1,9 +1,7 @@
-import { createReadStream, existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
 import type { DatabaseSync } from 'node:sqlite';
-import zlib from 'node:zlib';
-import { archiveFolder } from './archive.mts';
+import { callErrors, readLog, shortened } from './log-text.mts';
 import { isObject } from './protocol.mts';
 import { promptSections } from './sent.mts';
 
@@ -176,34 +174,16 @@ function shapeNamed(db: DatabaseSync, given: string) {
 // The shape's own record, from the log that holds it or from that log's copy in the archive.
 async function shapeRecord(db: DatabaseSync, dataFolder: string, hash: string, source: string): Promise<Record<string, unknown> | null> {
   const needle = `"shapeHash":"${hash}"`;
-  const scan = async (lines: AsyncIterable<string>) => {
-    for await (const line of lines) {
-      if (!line.startsWith('{"type":"api-request-shape"') || !line.includes(needle)) continue;
-      try {
-        const row: unknown = JSON.parse(line);
-        if (isObject(row) && isObject(row.shape)) return row.shape;
-      } catch { /* not this line */ }
-    }
-    return null;
-  };
-  const streams = [];
-  if (existsSync(source)) streams.push(() => createReadStream(source));
-  for (const copy of db.prepare('SELECT stored FROM main.archive_files WHERE path = ? ORDER BY generation DESC').all(source)) {
-    const stored = join(archiveFolder(dataFolder), String(copy.stored));
-    if (existsSync(stored)) {
-      streams.push(() => createReadStream(stored).pipe(zlib.createZstdDecompress({ params: { [zlib.constants.ZSTD_d_windowLogMax]: 27 } })));
-    }
-  }
-  for (const open of streams) {
-    const stream = open();
+  let shape: Record<string, unknown> | null = null;
+  await readLog(db, dataFolder, source, line => {
+    if (!line.startsWith('{"type":"api-request-shape"') || !line.includes(needle)) return false;
     try {
-      const found = await scan(createInterface({ input: stream, crlfDelay: Infinity }));
-      if (found) return found;
-    } catch { /* try the next place */ } finally {
-      stream.destroy();
-    }
-  }
-  return null;
+      const row: unknown = JSON.parse(line);
+      if (isObject(row) && isObject(row.shape)) shape = row.shape;
+    } catch { /* not this line */ }
+    return shape !== null;
+  });
+  return shape;
 }
 
 // The text of each part of a shape, under the names the ledger gives them.
@@ -360,9 +340,11 @@ export function changesSummaryText(summary: ReturnType<typeof changesSummary>): 
   return lines.join('\n');
 }
 
-// One request with what was sent to get it, its tool calls, and the requests before and after it in the same
-// conversation and agent. The id is the response's id or the request's, or the start of one.
-export function request(db: DatabaseSync, id: string) {
+type ToolCall = { id: string; name: string; origin: string; input_size: number | null; result_size: number | null; outcome: string | null; error?: string };
+
+// One request with what was sent to get it, its tool calls and why they failed, and the requests before and
+// after it in the same conversation and agent. The id is the response's id or the request's, or the start of one.
+export async function request(db: DatabaseSync, dataFolder: string, id: string) {
   const exact = db.prepare('SELECT * FROM requests WHERE id = ?').all(id);
   const byRequest = exact.length ? exact : db.prepare('SELECT * FROM requests WHERE request_id = ?').all(id);
   const found = byRequest.length || id.length < 8 ? byRequest
@@ -372,7 +354,17 @@ export function request(db: DatabaseSync, id: string) {
   const row = found[0]! as { id: string; conversation: string; agent: string | null; shape: string | null; request_id: string | null } & Record<string, string | number | null>;
   const shape = row.shape === null ? null
     : db.prepare('SELECT hash, at AS first_sent, client_version, system_blocks, system_size, tool_count, tools_size FROM shapes WHERE hash = ?').get(row.shape) ?? null;
-  const toolCalls = db.prepare('SELECT name, origin, input_size, result_size, outcome FROM tool_calls WHERE request = ?').all(row.id);
+  const toolCalls = (db.prepare('SELECT id, name, origin, input_size, result_size, outcome FROM tool_calls WHERE request = ?').all(row.id) as ToolCall[]);
+  // Why a call failed is in the log alone, so it is read from there each time.
+  const log = String(db.prepare('SELECT source_path FROM main.transcript_responses WHERE message_id = ?').get(row.id)!.source_path);
+  const failed = toolCalls.filter(call => call.outcome === 'reported_error' || call.outcome === 'conflict');
+  let errorsRead: 'yes' | 'no failed calls' | string = 'no failed calls';
+  if (failed.length) {
+    const { read, errors } = await callErrors(db, dataFolder, log, failed.map(call => call.id));
+    for (const call of failed) if (errors.has(call.id)) call.error = shortened(errors.get(call.id)!);
+    errorsRead = errors.size === failed.length ? 'yes' : read ? 'The log does not hold the result of every failed call.'
+      : 'The log is gone and the archive has no copy of it, so why the calls failed is not known.';
+  }
   const thread = db.prepare(`
     SELECT request.id, request.at, request.context_tokens, request.output_tokens, request.tool_calls, request.seconds, request.stop_reason, request.shape
     FROM requests AS request JOIN main.transcript_responses AS log ON log.message_id = request.id
@@ -381,7 +373,7 @@ export function request(db: DatabaseSync, id: string) {
   const index = thread.findIndex(item => item.id === row.id);
   const previous = thread[index - 1];
   return {
-    request: row, shape, toolCalls,
+    request: row, shape, toolCalls, errors: errorsRead, log,
     position: { number: index + 1, of: thread.length, in: row.agent === null ? 'the main agent of its conversation' : 'its subagent' },
     // A request whose shape differs from the one before it is where a change in what is sent shows.
     shapeDiffersFromTheRequestBefore: previous && previous.shape !== null && row.shape !== null ? previous.shape !== row.shape : null,
@@ -389,7 +381,7 @@ export function request(db: DatabaseSync, id: string) {
   };
 }
 
-export function requestText(result: ReturnType<typeof request>): string {
+export function requestText(result: Awaited<ReturnType<typeof request>>): string {
   const row = result.request;
   const n = (value: unknown) => (typeof value === 'number' ? value.toLocaleString('en-US') : 'not recorded');
   const lines = [
@@ -417,11 +409,14 @@ export function requestText(result: ReturnType<typeof request>): string {
   lines.push(`  tool calls    ${result.toolCalls.length || 'none'}`);
   for (const call of result.toolCalls) {
     lines.push(`    ${call.name} (${call.origin})  input ${n(call.input_size)} characters, result ${n(call.result_size)} characters, ${call.outcome ?? 'no result recorded'}`);
+    if (call.error !== undefined) lines.push(...(call.error || 'The log gives no reason.').split('\n').map(line => `      | ${line}`));
   }
+  if (result.errors !== 'yes' && result.errors !== 'no failed calls') lines.push(`    ${result.errors}`);
   const near = (item: Record<string, unknown>) => `    ${item.at}  ${item.id}  context ${n(item.context_tokens)}, output ${n(item.output_tokens)}, ` +
     `tool calls ${item.tool_calls}${item.seconds === null ? '' : `, ${item.seconds} s`}, ${item.stop_reason}`;
   if (result.before.length) lines.push('  before', ...result.before.map(near));
   if (result.after.length) lines.push('  after', ...result.after.map(near));
+  lines.push(`  log           ${result.log}`);
   return lines.join('\n');
 }
 

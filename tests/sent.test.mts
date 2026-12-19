@@ -114,7 +114,7 @@ function workspace(t: TestContext) {
 
 test('a pass records what was sent with each request, and none of its wording', t => {
   const work = workspace(t);
-  const pass = work.json('main.mts', ['collect']);
+  const pass = work.json('cli.mts', ['scan']);
   assert.equal(pass.index.requests, 460);
 
   const [request] = work.rows("SELECT * FROM requests WHERE id = 'message-150'");
@@ -165,7 +165,7 @@ test('a pass records what was sent with each request, and none of its wording', 
 
 test('changes lists what an update brought, in order, and what stopped being sent', t => {
   const work = workspace(t);
-  work.json('main.mts', ['collect']);
+  work.json('cli.mts', ['scan']);
   const all = work.json('cli.mts', ['changes']);
   assert.deepEqual([all.recordsFrom, all.requestsWithRecords], [stamp(-400).replace('.000Z', 'Z'), 460]);
 
@@ -205,7 +205,7 @@ test('changes lists what an update brought, in order, and what stopped being sen
 
 test('shape-diff names what was added, removed and resized, and reads the wording from the log or its copy', t => {
   const work = workspace(t);
-  work.json('main.mts', ['collect']);
+  work.json('cli.mts', ['scan']);
   const diff = work.json('cli.mts', ['shape-diff', 'aaaaaa', 'bbbbbb']);
   assert.deepEqual(diff.added.map((part: any) => part.name), ['NewTool']);
   assert.deepEqual(diff.removed.map((part: any) => part.name), ['OldTool']);
@@ -229,7 +229,7 @@ test('shape-diff names what was added, removed and resized, and reads the wordin
 
 test('after an upgrade of the parser, a log is read again, from its copy when the log itself is gone', t => {
   const work = workspace(t);
-  work.json('main.mts', ['collect']);
+  work.json('cli.mts', ['scan']);
   const before = work.rows('SELECT (SELECT count(*) FROM main.sent_requests) AS requests, (SELECT count(*) FROM main.sent_shape_parts) AS parts, (SELECT count(*) FROM main.setup_items) AS setup, (SELECT count(*) FROM requests) AS responses');
   const forget = (statements: string) => {
     const db = new DatabaseSync(join(work.data, 'insights.sqlite'));
@@ -239,17 +239,17 @@ test('after an upgrade of the parser, a log is read again, from its copy when th
   const older = `UPDATE ingestion_cursors SET parser_version = 4; DELETE FROM sent_requests; DELETE FROM sent_shape_parts; DELETE FROM sent_parts;
     DELETE FROM sent_shapes; DELETE FROM setup_items; DELETE FROM listed_skills; DELETE FROM response_details; DELETE FROM compactions; DELETE FROM session_costs; DELETE FROM session_experiments;`;
   forget(older);
-  const again = work.json('main.mts', ['collect']);
+  const again = work.json('cli.mts', ['scan']);
   assert.deepEqual([again.index.logs, again.index.readAgain, again.index.requests], [0, 23, 0]);
   assert.deepEqual(work.rows('SELECT (SELECT count(*) FROM main.sent_requests) AS requests, (SELECT count(*) FROM main.sent_shape_parts) AS parts, (SELECT count(*) FROM main.setup_items) AS setup, (SELECT count(*) FROM requests) AS responses'), before);
 
   forget(older);
   rmSync(work.log);
-  const fromCopy = work.json('main.mts', ['collect']);
+  const fromCopy = work.json('cli.mts', ['scan']);
   assert.equal(fromCopy.index.readAgainFromCopies, 1);
   assert.deepEqual(work.rows('SELECT (SELECT count(*) FROM main.sent_requests) AS requests, (SELECT count(*) FROM main.sent_shape_parts) AS parts, (SELECT count(*) FROM main.setup_items) AS setup, (SELECT count(*) FROM requests) AS responses'), before);
   assert.equal(work.rows("SELECT count(*) AS n FROM requests WHERE shape IS NOT NULL")[0].n, 460);
   assert.equal(work.rows('SELECT count(experiment) AS n FROM requests')[0].n, 250);
   // And once is enough.
-  assert.equal(work.json('main.mts', ['collect']).index.readAgainFromCopies, undefined);
+  assert.equal(work.json('cli.mts', ['scan']).index.readAgainFromCopies, undefined);
 });

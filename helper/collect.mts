@@ -82,10 +82,9 @@ export function waitingLogs(db: DatabaseSync) {
 }
 
 // One pass: index what the logs gained, then copy what changed into the archive. A plugin hook starts it at
-// session start; it also runs by hand. A second collector finds the lease taken and returns at once.
-// `by` says who started it ('hook', 'command', 'by hand') and is kept with the result, so that `status` can
-// tell whether the hook runs at all.
-export async function collect(db: DatabaseSync, dataFolder: string, budget = 60_000, by = 'by hand') {
+// session start; the command starts it too. A second collector finds the lease taken and returns at once.
+// `by` says who started it and is kept with the result, so that `status` can tell whether the hook runs at all.
+export async function collect(db: DatabaseSync, dataFolder: string, budget: number, by: 'hook' | 'command') {
   const started = Date.now(), owner = randomUUID();
   const taken = transaction(db, () => db.prepare(`
     INSERT INTO collector_lock (id, owner, expires) VALUES (1, ?, ?)
@@ -109,12 +108,10 @@ export async function collect(db: DatabaseSync, dataFolder: string, budget = 60_
     const indexUntil = started + budget / 2;
     let requests = 0, problem: string | undefined, reread: { logs: number; pending: boolean } | undefined;
     try {
-      if (changed.length) requests = importHistory(db, changed, true, indexUntil, renew).finalizedResponses;
-      // A log read again only because the parser is newer holds nothing new about its session, so its
-      // accounting is left as it is (as migrations 13, 14 and 17 require).
+      if (changed.length) requests = importHistory(db, changed, indexUntil, renew).finalizedResponses;
       if (upgraded.length) {
         renew();
-        importHistory(db, upgraded, false, indexUntil, renew);
+        importHistory(db, upgraded, indexUntil, renew);
       }
       if (archiveEnabled(dataFolder)) {
         reread = await rereadGone(db, archiveFolder(dataFolder), new Set(logs.map(log => log.path)), indexUntil, renew);

@@ -1,7 +1,6 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
-import type { TokenUsage } from '../core/observations.ts';
 import { verifiedTranscriptEffort, type HistoryRecord, type HistoryResponse } from './history-parser.mts';
-import { parseTokenUsage } from './protocol.mts';
+import { parseTokenUsage, type TokenUsage } from './protocol.mts';
 import { sentWriter } from './sent.mts';
 import { metadataText } from './transcript-schema.mts';
 

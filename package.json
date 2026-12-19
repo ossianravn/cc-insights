@@ -1,6 +1,6 @@
 {
   "name": "cc-insights",
-  "version": "0.14.1",
+  "version": "0.15.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -9,7 +9,6 @@
     ".claude-plugin/marketplace.json",
     ".claude-plugin/plugin.json",
     "bin/",
-    "core/",
     "db/",
     "docs/",
     "helper/",
@@ -18,7 +17,7 @@
     "skills/"
   ],
   "scripts": {
-    "test": "node --test tests/explore.test.mts tests/capture.test.mts tests/history.test.mts tests/overview.test.mts tests/ledger.test.mts tests/phase-e.test.mts tests/reasoning.test.mts tests/views.test.mts tests/archive.test.mts tests/sent.test.mts tests/command.test.mts",
+    "test": "node --test tests/history.test.mts tests/archive.test.mts tests/sent.test.mts tests/command.test.mts",
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {

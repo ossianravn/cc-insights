@@ -11,11 +11,13 @@ The command also runs by hand: `bin/cc-insights` in the plugin's folder (`bin\cc
 | `changes [--since <date>] [--until <date>] [--kind <kind>] [--summary]` | What changed, in order; `--summary` counts per day |
 | `compare <earlier> <recent>` or `compare --around <date> [--days 7]` | Two periods on a fixed set of measures, each with mean, median and the number of requests or conversations behind it. Filters: `--model`, `--effort`, `--project`, `--scope main\|subagent`, `--experiment <id>\|none`. A project is a folder, by path or by name, with everything beneath it |
 | `shape-diff <hash> <hash>` | Two request shapes: what was added, removed and resized, and the changed lines |
-| `request <id>` | One request with its settings, shape, tool calls and the requests around it |
+| `request <id>` | One request with its settings, shape, tool calls and the requests around it. For a failed tool call, the error that Claude received, read from the log or from its copy in the archive |
 | `sql "<select>"` | One read-only query against the views; `views` lists them |
 | `page [--open] [--out <file>]` | Build the [overview page](page-and-reports.md#the-overview-page); `--open` shows it in the browser |
 | `report <file.json> [--share] [--open]` | Save the answer to one question as a [report](page-and-reports.md#reports); `report --help` prints how to write the file |
 | `archive on\|off\|images keep\|images leave-out` | Whether copies of the logs are kept, with or without embedded files |
+| `backup <new file>` | Copy the database to a new file |
+| `rebuild <new file>` | Build a new database from the archive, beside the one in use |
 
 A period is a day or a first and a last day: `2026-12-01..2026-12-07`. Days follow your computer's time zone.
 

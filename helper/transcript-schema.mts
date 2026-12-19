@@ -1,5 +1,4 @@
-import type { TokenUsage } from '../core/observations.ts';
-import { isObject } from './protocol.mts';
+import { isObject, type TokenUsage } from './protocol.mts';
 
 export function metadataText(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 && value.length <= 4096 ? value : null;

@@ -1,103 +1,81 @@
 import assert from 'node:assert/strict';
-import { execFile, spawnSync } from 'node:child_process';
-import { appendFileSync, mkdtempSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
-import { URL, fileURLToPath } from 'node:url';
-import type { AppendBatch } from '../core/observations.ts';
-import type { ViewReply } from '../core/views.ts';
-import type { importHistory, importStatus } from '../helper/history-import.mts';
-import { openLedger, type report } from '../helper/ledger.mts';
+import { importHistory, requireLocalSource } from '../helper/history-import.mts';
+import { openLedger } from '../helper/ledger.mts';
+import { withViews } from '../helper/query.mts';
 
-const helper = fileURLToPath(new URL('../helper/main.mts', import.meta.url));
-
+// A ledger and logs in a folder of their own. `ask` goes through the views, as every question does.
 function workspace(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), 'cc-insights-history-'));
-  const files = new Set(['insights.sqlite', 'insights.sqlite-shm', 'insights.sqlite-wal'].map(name => join(root, name)));
-  const database = join(root, 'insights.sqlite');
-  t.after(() => {
-    for (const path of files) rmSync(path, { force: true });
-    rmdirSync(root);
-  });
-  const env = { ...process.env, CC_INSIGHTS_DATA_DIR: root };
-  const path = (name: string) => {
-    const file = join(root, name);
-    files.add(file);
-    return file;
-  };
-  function run(args: string[], input?: unknown) {
-    const result = spawnSync(process.execPath, [helper, ...args], { env, input: JSON.stringify(input), encoding: 'utf8' });
-    if (result.error) throw result.error;
-    return result;
-  }
-  function json<Result>(args: string[], input?: unknown): Result {
-    const result = run(args, input);
-    assert.equal(result.status, 0, result.stderr);
-    return JSON.parse(result.stdout);
-  }
-  function concurrent<Result>(args: string[], input?: unknown): Promise<Result> {
-    return new Promise((resolve, reject) => {
-      const child = execFile(process.execPath, [helper, ...args], { env }, (error, stdout) => {
-        if (error) reject(error);
-        else {
-          try { resolve(JSON.parse(stdout)); } catch (parseError) { reject(parseError); }
-        }
-      });
-      child.stdin?.end(JSON.stringify(input));
-    });
+  const root = mkdtempSync(join(tmpdir(), 'cc-insights-history-')), ledger = join(root, 'insights.sqlite');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  function using<Result>(run: (db: DatabaseSync) => Result): Result {
+    const db = openLedger(ledger);
+    try { return run(db); } finally { db.close(); }
   }
   return {
-    root, database, path, run, json, concurrent,
-    importFiles: (...paths: string[]) => json<ReturnType<typeof importHistory>>(['import', ...paths]),
-    status: () => json<ReturnType<typeof importStatus>>(['import-status']),
-    totals: (session?: string) => json<ReturnType<typeof report>>(session ? ['report', session] : ['report']).totals,
-  };
-}
-
-function batch(sessionId: string, output: number): AppendBatch {
-  return {
-    version: 1, sessionId, entrypoint: 'terminal',
-    observations: [{
-      kind: 'step', turnId: 'turn', index: 0, agentId: null, requestedModel: 'sonnet', reportedModel: 'claude-sonnet-5-5',
-      effort: 'low', effortSource: 'request_boundary', startedAt: 100, endedAt: 200, stopReason: 'end_turn', proposedTools: [],
-      usage: { input: 20, cacheRead: 0, cacheWrite: 5, output, reasoning: null },
-    }],
+    root, ledger, using,
+    path: (name: string) => join(root, name),
+    read: (...paths: string[]) => using(db => importHistory(db, paths)),
+    readElsewhere: (path: string) => new Promise<ReturnType<typeof importHistory>>((resolve, reject) => {
+      execFile(process.execPath, [join(import.meta.dirname, 'import-log.mts'), ledger, path],
+        (error, stdout) => (error ? reject(error) : resolve(JSON.parse(stdout))));
+    }),
+    ask: (sql: string): any[] => using(db => withViews(db).prepare(sql).all().map(row => ({ ...row }))),
+    cursor: () => using(db => ({ ...db.prepare('SELECT status, generation, committed_bytes, invalid_rows FROM ingestion_cursors').get()! })),
   };
 }
 
 function assistant({
-  id, sessionId = 'original', owner, output = 200, stop = 'end_turn', reasoning,
-  effort = 'high', content = [], agentId, timestamp = '2026-12-05T12:00:00Z',
+  id, sessionId = 'original', owner, output = 200, stop = 'end_turn', reasoning, effort = 'high', content = [], agentId, context = 25,
 }: {
   id: string; sessionId?: string; owner?: string; output?: number; stop?: string | null;
-  reasoning?: number; effort?: string | null; content?: object[]; agentId?: string; timestamp?: string;
+  reasoning?: number; effort?: string | null; content?: object[]; agentId?: string; context?: number;
 }): string {
   return JSON.stringify({
     type: 'assistant', sessionId, requestSessionId: owner, requestId: `provider-${id}`, uuid: `row-${id}`,
     isSidechain: Boolean(agentId), agentId, effort, version: '2.1.337', entrypoint: 'sdk-cli', cwd: 'fixture-project',
-    timestamp,
+    timestamp: '2026-12-05T12:00:00Z',
     message: { id, model: 'claude-sonnet-5-5', stop_reason: stop, content, usage: {
-      input_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 5, output_tokens: output,
+      input_tokens: context - 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 5, output_tokens: output,
       output_tokens_details: reasoning === undefined ? undefined : { thinking_tokens: reasoning },
     } },
   }) + '\n';
 }
 
-test('independent helper processes isolate concurrent sessions and tolerate a lost acknowledgment', async t => {
-  const work = workspace(t);
-  const first = batch('terminal', 200);
-  const other = batch('desktop', 75);
-  await Promise.all([work.concurrent(['append'], first), work.concurrent(['append'], other)]);
-  assert.deepEqual(work.json(['append'], first), { version: 1, committed: true });
-  assert.equal(work.totals('terminal').output_tokens, 200);
-  assert.equal(work.totals('desktop').output_tokens, 75);
-  const { requests, output_tokens } = work.totals();
-  assert.deepEqual([requests, output_tokens], [2, 275]);
+const call = (id: string, name: string, input = {}) => ({ type: 'tool_use', id, name, input });
+const back = (sessionId: string, ...results: object[]) =>
+  JSON.stringify({ type: 'user', sessionId, message: { content: results.map(result => ({ type: 'tool_result', ...result })) } }) + '\n';
+
+test('a log of another operating system is refused before it is opened', () => {
+  for (const path of ['//wsl.localhost/Ubuntu/home/me', '\\\\wsl$\\Ubuntu\\home', '//?/UNC/wsl.localhost/Ubuntu']) {
+    assert.throws(() => requireLocalSource(path, 'win32'), /separate/);
+  }
+  assert.throws(() => requireLocalSource('/mnt/c/Users/me/.claude/projects', 'linux'), /separate/);
+  requireLocalSource('C:\\Users\\me\\.claude\\projects', 'win32');
+  requireLocalSource('/home/me/.claude/projects', 'linux');
 });
 
-test('import resumes after a partial UTF-8 line and discards provisional snapshots', async t => {
+test('a ledger of the first version opens with everything it held', t => {
+  const work = workspace(t);
+  const first = new DatabaseSync(work.ledger);
+  try {
+    first.exec(readFileSync(join(import.meta.dirname, '..', 'db', 'migrations', '001-ledger.sql'), 'utf8'));
+    first.exec(`PRAGMA user_version = 1; INSERT INTO sessions (session_id, entrypoint) VALUES ('old', 'terminal');
+      INSERT INTO tool_calls (session_id, tool_use_id, turn_id, agent_id, name, outcome, started_at, ended_at)
+      VALUES ('old', 'call', 'turn', NULL, 'Read', 'succeeded', 1, 3)`);
+  } finally { first.close(); }
+  writeFileSync(work.path('original.jsonl'), assistant({ id: 'one' }));
+  assert.equal(work.read(work.path('original.jsonl')).finalizedResponses, 1);
+  assert.deepEqual(work.ask('SELECT name, ended_at - started_at AS ms FROM main.tool_calls'), [{ name: 'Read', ms: 2 }]);
+  assert.deepEqual(work.ask('SELECT id FROM requests'), [{ id: 'one' }]);
+});
+
+test('reading goes on after a partial UTF-8 line, also with two readers, and discards provisional snapshots', async t => {
   const work = workspace(t);
   const path = work.path('original.jsonl');
   const first = assistant({ id: 'one', output: 50, stop: null }) +
@@ -105,284 +83,99 @@ test('import resumes after a partial UTF-8 line and discards provisional snapsho
   const tail = Buffer.from(assistant({ id: 'two', effort: null, content: [{ type: 'text', text: 'synthetic-écho' }] }));
   const split = tail.indexOf(Buffer.from('é')) + 1;
   writeFileSync(path, Buffer.concat([Buffer.from(first), tail.subarray(0, split)]));
-  const partial = work.importFiles(path);
-  assert.equal(partial.committedBytes, Buffer.byteLength(first));
-  assert.equal(partial.pendingTail, 1);
-  assert.equal(partial.invalidRows, 1);
-  assert.equal(work.totals().output_tokens, 200);
-  assert.equal(work.status().files[0]?.status, 'partial');
-  assert.equal(work.importFiles(path).committedBytes, 0);
+  const partial = work.read(path);
+  assert.deepEqual([partial.committedBytes, partial.pendingTail, partial.invalidRows], [Buffer.byteLength(first), 1, 1]);
+  assert.deepEqual(work.ask('SELECT id, output_tokens FROM requests'), [{ id: 'one', output_tokens: 200 }]);
+  assert.equal(work.cursor().status, 'partial');
+  assert.equal(work.read(path).committedBytes, 0);
 
   appendFileSync(path, tail.subarray(split));
-  const concurrent = await Promise.all([
-    work.concurrent<ReturnType<typeof importHistory>>(['import', path]),
-    work.concurrent<ReturnType<typeof importHistory>>(['import', path]),
-  ]);
-  assert.equal(concurrent.reduce((sum, run) => sum + run.finalizedResponses, 0), 1);
-  assert.equal(concurrent.reduce((sum, run) => sum + run.committedBytes, 0), tail.length);
-  assert.equal(work.status().files[0]?.committed_bytes, Buffer.byteLength(first) + tail.length);
-  const { requests, output_tokens, exact_reasoning, known_reasoning, observed_effort } = work.totals();
-  assert.deepEqual([requests, output_tokens, exact_reasoning, known_reasoning, observed_effort], [2, 400, 1, 0, 1]);
-  assert.equal(work.importFiles(path).committedBytes, 0);
-  assert.doesNotMatch(work.run(['export']).stdout, /synthetic-écho/);
+  const both = await Promise.all([work.readElsewhere(path), work.readElsewhere(path)]);
+  assert.equal(both.reduce((sum, run) => sum + run.finalizedResponses, 0), 1);
+  assert.equal(both.reduce((sum, run) => sum + run.committedBytes, 0), tail.length);
+  assert.equal(work.cursor().committed_bytes, Buffer.byteLength(first) + tail.length);
+  // Zero is a measurement, and a figure the log does not give stays unknown.
+  assert.deepEqual(work.ask('SELECT id, output_tokens, reasoning_tokens, effort FROM requests ORDER BY id'),
+    [{ id: 'one', output_tokens: 200, reasoning_tokens: 0, effort: 'high' }, { id: 'two', output_tokens: 200, reasoning_tokens: null, effort: null }]);
+  assert.equal(work.read(path).committedBytes, 0);
 });
 
-test('a failed cursor update rolls back observations and the helper can retry', t => {
+test('a write that fails takes its whole batch back, and the next reading succeeds', t => {
   const work = workspace(t);
   const path = work.path('fault.jsonl');
   writeFileSync(path, assistant({ id: 'one' }));
-  const create = openLedger(work.database);
-  try {
-    create.exec(`
-      CREATE TRIGGER reject_test_batch BEFORE UPDATE OF committed_bytes ON ingestion_cursors
-      WHEN NEW.committed_bytes > OLD.committed_bytes BEGIN SELECT RAISE(ABORT, 'fixture cursor failure'); END
-    `);
-  } finally { create.close(); }
-  const failed = work.run(['import', path]);
-  assert.equal(failed.status, 1);
-  assert.match(failed.stderr, /fixture cursor failure/);
-  assert.equal(work.totals().requests, 0);
-  assert.equal(work.status().files[0]?.committed_bytes, 0);
-  assert.deepEqual(work.status().responses, { finalized: 0, unfinished: 0, ownership_conflicts: 0 });
-
-  const retry = openLedger(work.database);
-  try { retry.exec('DROP TRIGGER reject_test_batch'); } finally { retry.close(); }
-  assert.equal(work.importFiles(path).finalizedResponses, 1);
-  assert.equal(work.totals().requests, 1);
+  work.using(db => db.exec(`
+    CREATE TRIGGER reject_test_batch BEFORE UPDATE OF committed_bytes ON ingestion_cursors
+    WHEN NEW.committed_bytes > OLD.committed_bytes BEGIN SELECT RAISE(ABORT, 'fixture cursor failure'); END
+  `));
+  assert.throws(() => work.read(path), /fixture cursor failure/);
+  assert.deepEqual(work.ask('SELECT count(*) AS n FROM main.transcript_responses'), [{ n: 0 }]);
+  assert.equal(work.cursor().committed_bytes, 0);
+  work.using(db => db.exec('DROP TRIGGER reject_test_batch'));
+  assert.equal(work.read(path).finalizedResponses, 1);
 });
 
-test('truncation, replacement, deletion, and a live backup preserve ingested history', t => {
+test('what was read stays when a log is cut short, replaced or deleted', t => {
   const work = workspace(t);
   const path = work.path('rotating.jsonl');
   writeFileSync(path, assistant({ id: 'one' }) + assistant({ id: 'two' }));
-  assert.equal(work.importFiles(work.root).finalizedResponses, 2);
-
+  assert.equal(work.read(work.root).finalizedResponses, 2);
   writeFileSync(path, assistant({ id: 'one' }));
-  assert.equal(work.importFiles(path).finalizedResponses, 0);
-  assert.equal(work.totals().requests, 2);
-
-  const replaced = work.path('former.backup');
-  renameSync(path, replaced);
+  assert.equal(work.read(path).finalizedResponses, 0);
+  renameSync(path, work.path('former.backup'));
   writeFileSync(path, assistant({ id: 'three', output: 100 }));
-  assert.equal(work.importFiles(path).finalizedResponses, 1);
-  const db = new DatabaseSync(work.database, { readOnly: true });
-  try { assert.equal(db.prepare('SELECT generation FROM ingestion_cursors').get()?.generation, 3); }
-  finally { db.close(); }
+  assert.equal(work.read(path).finalizedResponses, 1);
+  assert.equal(work.cursor().generation, 3);
   rmSync(path);
-  assert.equal(work.importFiles(work.root).missing, 1);
-  assert.equal(work.status().files[0]?.status, 'missing');
-  assert.equal(work.totals().output_tokens, 500);
-
-  const copy = work.path('backup.sqlite');
-  work.path('backup.sqlite-wal');
-  work.path('backup.sqlite-shm');
-  assert.deepEqual(work.json(['backup', copy]), { path: copy });
-  assert.equal(work.run(['backup', copy]).status, 1);
-  const backup = new DatabaseSync(copy, { readOnly: true });
-  try {
-    assert.equal(backup.prepare('PRAGMA journal_mode').get()?.journal_mode, 'delete');
-    assert.equal(backup.prepare('PRAGMA quick_check').get()?.quick_check, 'ok');
-    assert.equal(backup.prepare('SELECT COUNT(*) AS count FROM ledger_requests').get()?.count, 3);
-  } finally { backup.close(); }
+  assert.equal(work.read(work.root).missing, 1);
+  assert.equal(work.cursor().status, 'missing');
+  assert.deepEqual(work.ask('SELECT count(*) AS n, sum(output_tokens) AS output FROM requests'), [{ n: 3, output: 500 }]);
 });
 
-test('forked history keeps its original owner and session-level source choice prevents duplicates', t => {
+test('a forked conversation counts each response once, under the conversation it came from', t => {
   const work = workspace(t);
-  const fork = work.path('fork.jsonl');
-  const original = work.path('original.jsonl');
-  const another = work.path('another.jsonl');
-  work.json(['append'], batch('native', 99));
-  writeFileSync(fork, assistant({ id: 'original-1', sessionId: 'fork', owner: 'original', output: 45 }) +
-    assistant({ id: 'native-1', sessionId: 'fork', owner: 'native', output: 99 }) +
-    assistant({ id: 'branch-1', sessionId: 'fork', output: 45, effort: 'low' }));
-  assert.equal(work.importFiles(fork).finalizedResponses, 3);
-  assert.equal(work.totals('original').output_tokens, 45);
-  assert.equal(work.totals('fork').output_tokens, 45);
-  assert.equal(work.totals('native').output_tokens, 99);
+  const fork = work.path('fork.jsonl'), original = work.path('original.jsonl'), another = work.path('another.jsonl');
+  writeFileSync(fork, assistant({ id: 'original-1', sessionId: 'fork', owner: 'original', output: 45, stop: 'tool_use', content: [call('read-1', 'Read')] }) +
+    back('fork', { tool_use_id: 'read-1', is_error: true }) + assistant({ id: 'branch-1', sessionId: 'fork', output: 46, effort: 'low' }));
+  assert.equal(work.read(fork).finalizedResponses, 2);
+  writeFileSync(original, assistant({ id: 'original-1', output: 45, stop: 'tool_use', content: [call('read-1', 'Read')] }) + back('original', { tool_use_id: 'read-1' }));
+  assert.equal(work.read(original).finalizedResponses, 0);
+  assert.deepEqual(work.ask('SELECT id, conversation, output_tokens, tool_calls FROM requests ORDER BY output_tokens'), [
+    { id: 'original-1', conversation: 'original', output_tokens: 45, tool_calls: 1 },
+    { id: 'branch-1', conversation: 'fork', output_tokens: 46, tool_calls: 0 }]);
+  assert.deepEqual(work.ask('SELECT name, conversation, outcome FROM tool_calls'), [{ name: 'Read', conversation: 'original', outcome: 'succeeded' }]);
 
-  writeFileSync(original, assistant({ id: 'original-1', output: 45 }));
-  assert.equal(work.importFiles(original).finalizedResponses, 0);
-  work.json(['append'], batch('fork', 45));
-  assert.equal(work.totals('fork').output_tokens, 45);
-
-  writeFileSync(another, assistant({ id: 'unknown-1', sessionId: 'one' }) +
-    assistant({ id: 'unknown-1', sessionId: 'two' }));
-  work.importFiles(another);
-  assert.equal(work.totals('one').requests, 0);
-  assert.equal(work.totals('two').requests, 0);
-  assert.equal(work.status().responses?.ownership_conflicts, 1);
-  assert.equal(work.status().nativeSessionsWithImportedEvidence, 1);
-  assert.equal(work.totals().output_tokens, 389);
+  // Two logs that each claim the same response: it is kept once and marked.
+  writeFileSync(another, assistant({ id: 'unknown-1', sessionId: 'one' }) + assistant({ id: 'unknown-1', sessionId: 'two' }));
+  work.read(another);
+  assert.deepEqual(work.ask('SELECT message_id, ownership_conflict FROM main.transcript_responses WHERE ownership_conflict'), [{ message_id: 'unknown-1', ownership_conflict: 1 }]);
 });
 
-test('imported response details show exact usage and every linked tool outcome', t => {
+test('calls keep their outcome and the length of what was written and returned, and nothing of the text', t => {
   const work = workspace(t);
-  const path = work.path('responses.jsonl');
-  const tool = (id: string) => ({ type: 'tool_use', id, name: 'Read' });
-  writeFileSync(path, assistant({ id: 'read', stop: 'tool_use', reasoning: 15, content: [tool('r1'), tool('r2')] }) +
-    assistant({ id: 'read', stop: 'tool_use', reasoning: 15, content: [tool('r3')] }) +
-    JSON.stringify({
-      type: 'user', sessionId: 'original', message: { content: [
-        { type: 'tool_result', tool_use_id: 'r1' },
-        { type: 'tool_result', tool_use_id: 'r2', is_error: false },
-        { type: 'tool_result', tool_use_id: 'r3', is_error: true },
-      ] },
-    }) + '\n' +
-    assistant({ id: 'child', agentId: 'child', effort: 'xhigh', reasoning: 0 }));
-  work.importFiles(path);
-  const now = work.json<ViewReply>(['view'], { view: 'now', sessionId: 'original', turnId: 'unsourced' });
-  assert.ok(now.view === 'now' && now.latest);
-  assert.equal(now.accounting, 'transcript');
-  assert.equal(now.turn, null);
-  assert.deepEqual([now.summary.requests, now.summary.exact_reasoning, now.summary.known_reasoning], [2, 2, 15]);
-  assert.equal(now.latest.step_index, null);
-  assert.equal(now.latest.effort_state, 'transcript_verified');
-  const detail = work.json<ViewReply>(['view'], { view: 'detail', id: now.latest.id });
-  assert.ok(detail.view === 'detail' && detail.row);
-  assert.deepEqual([detail.row.project_path, detail.row.client_version, detail.row.reasoning_source],
-    ['fixture-project', '2.1.337', 'transcript_usage']);
-  const outcomes = [
-    { name: 'Read', outcome: 'reported_error', count: 1 },
-    { name: 'Read', outcome: 'succeeded', count: 2 },
-  ];
-  assert.deepEqual(detail.tools, outcomes);
-  assert.deepEqual(work.json<ReturnType<typeof report>>(['report', 'original']).tools, outcomes);
-});
-
-test('importing a complete transcript retains both the old and live requests', t => {
-  const work = workspace(t);
-  const path = work.path('resumed.jsonl');
-  work.json(['append'], batch('resumed', 200));
-  writeFileSync(path, assistant({ id: 'old', sessionId: 'resumed', output: 100 }) +
-    assistant({ id: 'new', sessionId: 'resumed', output: 200 }));
-  work.importFiles(path);
-  assert.deepEqual([work.totals('resumed').requests, work.totals('resumed').output_tokens], [2, 300]);
-  work.importFiles(path);
-  assert.deepEqual([work.totals('resumed').requests, work.totals('resumed').output_tokens], [2, 300]);
-});
-
-test('capture catches up an imported conversation after the transcript writer resumes', t => {
-  const work = workspace(t);
-  const path = work.path('resumed.jsonl');
-  const transcript = { sessionId: 'resumed', path };
-  writeFileSync(path, assistant({ id: 'old', sessionId: 'resumed', output: 100 }));
-  work.importFiles(path);
-  const capture = (batches: AppendBatch[]) =>
-    work.json<{ transcript: string }>(['capture'], { batches, gaps: [], transcript });
-  assert.equal(capture([batch('resumed', 200)]).transcript, 'pending');
-  assert.deepEqual([work.totals('resumed').requests, work.totals('resumed').output_tokens], [1, 100]);
-  const pending = work.json<{ transcript_status: string; missing_native: number; last_write_at: number }>(
-    ['capture-status', 'resumed']);
-  assert.equal(pending.transcript_status, 'pending');
-  assert.equal(pending.missing_native, 1);
-  assert.ok(pending.last_write_at > 0);
-
-  appendFileSync(path, assistant({ id: 'new', sessionId: 'resumed', output: 200 }));
-  assert.equal(capture([]).transcript, 'caught_up');
-  assert.equal(capture([batch('resumed', 200)]).transcript, 'caught_up');
-  assert.deepEqual([work.totals('resumed').requests, work.totals('resumed').output_tokens], [2, 300]);
-
-  appendFileSync(path, assistant({ id: 'recovered-after-restart', sessionId: 'resumed', output: 50 }));
-  assert.equal(capture([]).transcript, 'caught_up');
-  assert.deepEqual([work.totals('resumed').requests, work.totals('resumed').output_tokens], [3, 350]);
-});
-
-test('an older receipt with the same usage cannot satisfy a newer live request', t => {
-  const work = workspace(t);
-  const path = work.path('resumed.jsonl');
-  const transcript = { sessionId: 'resumed', path };
-  writeFileSync(path, assistant({ id: 'old', sessionId: 'resumed', output: 100 }));
-  work.importFiles(path);
-  const live = batch('resumed', 100);
-  const [step] = live.observations;
-  assert.ok(step?.kind === 'step');
-  const startedAt = Date.parse('2026-12-05T12:01:00Z');
-  const capture = (batches: AppendBatch[]) =>
-    work.json<{ transcript: string }>(['capture'], { batches, gaps: [], transcript });
-  assert.equal(capture([{ ...live, observations: [{ ...step, startedAt, endedAt: startedAt + 1 }] }]).transcript, 'pending');
-  appendFileSync(path, assistant({ id: 'new', sessionId: 'resumed', output: 100, timestamp: '2026-12-05T12:01:01Z' }));
-  assert.equal(capture([]).transcript, 'caught_up');
-  assert.deepEqual([work.totals('resumed').requests, work.totals('resumed').output_tokens], [2, 200]);
-});
-
-test('an actual busy ledger can retry a capture without duplicating acknowledged work', async t => {
-  const work = workspace(t);
-  const blocker = openLedger(work.database);
-  const job = { batches: [batch('busy', 200)], gaps: [], transcript: null };
-  try {
-    blocker.exec('BEGIN IMMEDIATE');
-    await assert.rejects(work.concurrent(['capture'], job), /database is locked|database is busy/i);
-    blocker.exec('ROLLBACK');
-    work.json(['capture'], job);
-    work.json(['capture'], job);
-    assert.deepEqual([work.totals('busy').requests, work.totals('busy').output_tokens], [1, 200]);
-  } finally { blocker.close(); }
-});
-
-test('background ticks from other sessions stay out of the writer\'s way', t => {
-  const work = workspace(t);
-  const blocker = openLedger(work.database);
-  const tick = (mode: string) => {
-    const result = spawnSync(process.execPath, [helper, 'tick', mode, ''], { encoding: 'utf8',
-      env: { ...process.env, CC_INSIGHTS_DATA_DIR: work.root, CLAUDE_CONFIG_DIR: work.root } });
-    assert.equal(result.status, 0, result.stderr);
-    return JSON.parse(result.stdout);
-  };
-  try {
-    blocker.exec('BEGIN IMMEDIATE');
-    // No lease: the tick needs the write lock, finds it held, and skips its slice quietly.
-    assert.deepEqual(tick('due'), { steps: 0, busy: true, locked: true });
-    blocker.exec('ROLLBACK');
-    blocker.prepare('INSERT INTO history_lock VALUES(1,?,?)').run('another-session', Date.now() + 60_000);
-    blocker.exec('BEGIN IMMEDIATE');
-    // Another session holds the lease: the tick only reads, so the held write lock never stops it.
-    const skipped = tick('due');
-    assert.equal(skipped.steps, 0);
-    assert.equal(skipped.locked, undefined);
-  } finally { blocker.exec('ROLLBACK'); blocker.close(); }
-});
-
-test('the effort group and drilldown pool equally resolved requests with different sources', t => {
-  const work = workspace(t);
-  const archive = work.path('archive.jsonl');
-  const native = batch('live', 100);
-  const [step] = native.observations;
-  assert.ok(step?.kind === 'step');
-  work.json(['append'], { ...native, observations: [{ ...step, effort: 'high' }] });
-  writeFileSync(archive, assistant({ id: 'historical', sessionId: 'archive', output: 500 }));
-  work.importFiles(archive);
-  const filters = { sessionId: null, since: null, scope: null };
-  const groups = work.json<ViewReply>(['view'], { view: 'groups', filters, page: 0 });
-  assert.ok(groups.view === 'groups');
-  assert.equal(groups.groups.length, 1);
-  const [group] = groups.groups;
-  assert.equal(group?.requests, 2);
-  assert.equal(group?.output_tokens, 600);
-  assert.deepEqual(new Set(group?.effort_sources.map(source => source.state)),
-    new Set(['transcript_verified', 'request_boundary']));
-  const list = work.json<ViewReply>(['view'], { view: 'requests', filters, group, page: 0 });
-  assert.ok(list.view === 'requests');
-  assert.equal(list.total, group?.requests);
-  assert.deepEqual(list.rows.map(row => row.output_tokens), [500, 100]);
-});
-
-test('copied fork results remain linked to the original response and conflicts remain visible', t => {
-  const work = workspace(t);
-  const fork = work.path('fork.jsonl');
-  const original = work.path('original.jsonl');
-  const proposal = { type: 'tool_use', id: 'read-1', name: 'Read' };
-  const outcome = (sessionId: string, isError: boolean) => JSON.stringify({
-    type: 'user', sessionId, message: { content: [{ type: 'tool_result', tool_use_id: proposal.id, is_error: isError }] },
-  }) + '\n';
-  writeFileSync(fork, assistant({ id: 'original-1', sessionId: 'fork', owner: 'original', stop: 'tool_use', content: [proposal] }) +
-    outcome('fork', true));
-  work.importFiles(fork);
-  const latest = work.json<ViewReply>(['view'], { view: 'now', sessionId: 'original', turnId: null });
-  assert.ok(latest.view === 'now' && latest.latest);
-  const detail = () => work.json<Extract<ViewReply, { view: 'detail' }>>(['request', String(latest.latest?.id)]);
-  assert.deepEqual(detail().tools, [{ name: 'Read', outcome: 'reported_error', count: 1 }]);
-  assert.equal(work.totals('fork').requests, 0);
-  writeFileSync(original, assistant({ id: 'original-1', stop: 'tool_use', content: [proposal] }) + outcome('original', false));
-  work.importFiles(original);
-  assert.deepEqual(detail().tools, [{ name: 'Read', outcome: 'conflict', count: 1 }]);
+  const path = work.path('calls.jsonl'), text = (n: number) => 'kept-out '.repeat(n).slice(0, n);
+  writeFileSync(path, assistant({ id: 'm1', stop: 'tool_use', content: [{ type: 'text', text: text(40) }, call('a', 'Bash', { command: text(33) }), call('b', 'Read', { file_path: text(31) })] }) +
+    // A response can be spread over several rows.
+    assistant({ id: 'm1', stop: 'tool_use', content: [call('c', 'mcp__files__search')] }) +
+    back('original', { tool_use_id: 'a', is_error: true, content: text(240) }, { tool_use_id: 'b', is_error: false, content: [{ type: 'text', text: text(50) }] }) +
+    assistant({ id: 'm2', stop: 'tool_use', agentId: 'child', content: [call('d', 'Skill')] }) +
+    JSON.stringify({ type: 'user', sessionId: 'original', agentId: 'child', isSidechain: true, message: { content: [{ type: 'tool_result', tool_use_id: 'd', content: 'Launching' }] } }) + '\n' +
+    // The text of a skill follows in a row of its own and belongs to the call that loaded it.
+    JSON.stringify({ type: 'user', sessionId: 'original', agentId: 'child', isSidechain: true, isMeta: true, sourceToolUseID: 'd', message: { content: [{ type: 'text', text: text(1000) }] } }) + '\n');
+  work.read(path);
+  const expected = [
+    { id: 'a', request: 'm1', agent: null, origin: 'built in', input_size: 40, result_size: 240, outcome: 'reported_error' },
+    { id: 'b', request: 'm1', agent: null, origin: 'built in', input_size: 40, result_size: 50, outcome: 'succeeded' },
+    { id: 'c', request: 'm1', agent: null, origin: 'mcp', input_size: 0, result_size: null, outcome: null },
+    { id: 'd', request: 'm2', agent: 'child', origin: 'built in', input_size: 0, result_size: 1000, outcome: 'succeeded' }];
+  const calls = () => work.ask('SELECT id, request, agent, origin, input_size, result_size, outcome FROM tool_calls ORDER BY id');
+  assert.deepEqual(calls(), expected);
+  // Reading the log again, as after an upgrade of the parser, changes nothing.
+  work.using(db => db.exec('UPDATE ingestion_cursors SET parser_version = 3'));
+  work.read(path);
+  assert.deepEqual(calls(), expected);
+  work.using(db => db.exec('PRAGMA wal_checkpoint(TRUNCATE)'));
+  for (const name of readdirSync(work.root).filter(name => name !== 'calls.jsonl')) {
+    assert.ok(!readFileSync(join(work.root, name)).includes('kept-out'), name);
+  }
 });

@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { setArchive } from './archive.mts';
+import { archiveFolder, rebuildLedger, setArchive } from './archive.mts';
 import { collect, waitingLogs } from './collect.mts';
 import { around, compare, compareText, filterNames, period, type Filters } from './compare.mts';
-import { databasePath, openLedger } from './ledger.mts';
+import { backupLedger, databasePath, openLedger } from './ledger.mts';
 import { openPage, pageData, pageHtml, writePage } from './page.mts';
 import {
   changes, changesSummary, changesSummaryText, changesText, describeViews, request, requestText, select, shapeDiff,
@@ -32,7 +32,8 @@ const usage = `cc-insights: what Claude Code sent and got back, from its own log
                                             a project is a folder, by path or name, with everything beneath it;
                                             an experiment is the identifier Claude Code gave the session, if any
   shape-diff <hash> <hash> [--no-wording]   two request shapes: added, removed, resized, and the changed lines
-  request <id>                              one request: settings, shape, tool calls, the requests around it
+  request <id>                              one request: settings, shape, tool calls, why a call failed (read from the
+                                            log), the requests around it
   sql "<select>" [--limit <rows>]           one read-only query against the views
   sql --file <path> | sql -                 the same, read from a file or from standard input: use one of these in
                                             PowerShell when the query holds % or double quotes, which cmd changes
@@ -46,12 +47,14 @@ const usage = `cc-insights: what Claude Code sent and got back, from its own log
   report --help                             how to write that file
   archive on|off|images keep|images leave-out
                                             whether copies of the logs are kept, with or without embedded files
+  backup <new file>                         copy the database to a new file
+  rebuild <new file>                        build a new database from the archive, beside the one in use
 
 Dates are days in this computer's time (2026-12-01). The logs are read first when the last pass is more than
 ten minutes old; --no-scan skips that.`;
 
 const valued = ['--since', '--until', '--kind', '--limit', '--file', '--model', '--effort', '--project', '--scope', '--experiment', '--around', '--days', '--out', '--allow'];
-const verbs = ['status', 'scan', 'changes', 'compare', 'shape-diff', 'request', 'sql', 'views', 'page', 'report', 'archive'];
+const verbs = ['status', 'scan', 'changes', 'compare', 'shape-diff', 'request', 'sql', 'views', 'page', 'report', 'archive', 'backup', 'rebuild'];
 
 function parse(args: readonly string[]) {
   const words: string[] = [], flags = new Set<string>(), values = new Map<string, string[]>();
@@ -69,6 +72,10 @@ function parse(args: readonly string[]) {
 
 // How old the last pass may be before a question has the logs read first.
 const fresh = 600_000;
+
+// `scan --quiet` is what the hook at a session start runs. What a hook prints is added to the conversation, so it
+// prints nothing.
+const quiet = process.argv[2] === 'scan' && process.argv.includes('--quiet');
 
 async function main([verb, ...rest]: string[]) {
   if (!verb || verb === 'help' || verb === '--help' || verb === '-h') { process.stdout.write(usage + '\n'); return; }
@@ -88,13 +95,28 @@ async function main([verb, ...rest]: string[]) {
     return;
   }
 
+  if (verb === 'backup' || verb === 'rebuild') {
+    if (words.length !== 1) throw new Error(`${verb} takes one new file.\n  cc-insights ${verb} ${verb}.sqlite`);
+    if (verb === 'backup') {
+      const result = await backupLedger(path, words[0]!);
+      print(result, () => `The copy of the database is at ${result.path}`);
+    } else {
+      const result = await rebuildLedger(archiveFolder(folder), resolve(words[0]!));
+      print(result, () => [`The new database is at ${result.path}`,
+        `It holds ${result.requests.toLocaleString('en-US')} requests from ${result.logs.toLocaleString('en-US')} logs.`,
+        ...result.unreadable.map(copy => `This copy is damaged and was left out: ${copy}`)].join('\n'));
+    }
+    return;
+  }
+
   // Reading the logs needs a connection that may write; the questions get one that may not.
   let waiting: ReturnType<typeof waitingLogs> | null = null;
   const writer = openLedger(path);
   try {
     if (verb === 'scan') {
-      const result = await collect(writer, folder, flags.has('--all') ? Infinity : 60_000, 'command');
-      print(result, () => {
+      // `--all` works until nothing is left; otherwise a pass stops after a minute and the next one goes on.
+      const result = await collect(writer, folder, flags.has('--all') ? Infinity : 60_000, quiet ? 'hook' : 'command');
+      if (!quiet) print(result, () => {
         if (!result.ran) return 'Another pass is running; nothing was started.';
         const done = result as Record<string, any>;
         if (done.error) return `The pass failed: ${done.error}`;
@@ -144,7 +166,7 @@ async function main([verb, ...rest]: string[]) {
       print(result, () => shapeDiffText(result));
     } else if (verb === 'request') {
       if (words.length !== 1) throw new Error('request takes one id: the id column of the requests view.');
-      const result = request(db, words[0]!);
+      const result = await request(db, folder, words[0]!);
       print(result, () => requestText(result));
     } else if (verb === 'page') {
       const page = writePage(pageHtml(pageData(db, path, folder)), resolve(one('--out') ?? join(folder, 'pages', 'overview.html')));
@@ -190,6 +212,8 @@ async function main([verb, ...rest]: string[]) {
 }
 
 main(process.argv.slice(2)).catch(error => {
+  // A pass that fails at a session start must not disturb the session. The next pass goes on from there.
+  if (quiet) return;
   process.stderr.write((error instanceof Error ? error.message : String(error)) + '\n');
   process.exitCode = 1;
 });

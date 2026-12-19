@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
 import { gunzipSync } from 'node:zlib';
 
@@ -175,7 +176,9 @@ test('a question has the logs read first, and status says what the answers rest 
   assert.deepEqual([first.archive.on, first.archive.logs, first.problems], [true, 3, []]);
 
   // The pass a session start runs is told apart, so that a hook that never runs can be seen.
-  work.run(['collect', '--quiet'], undefined, 'main.mts');
+  const hook = JSON.parse(readFileSync(join(plugin, 'hooks', 'hooks.json'), 'utf8')).hooks.SessionStart[0].hooks[0];
+  const atStart = spawnSync(process.execPath, hook.args.map((arg: string) => arg.replace('${CLAUDE_PLUGIN_ROOT}', plugin)), { encoding: 'utf8', env: work.env });
+  assert.deepEqual([atStart.status, atStart.stdout, atStart.stderr], [0, '', '']);
   const second = work.json(['status']);
   assert.equal(second.lastPass.startedBy, 'hook');
   assert.equal(second.lastPassByTheHook, second.lastPass.at);
@@ -193,7 +196,8 @@ test('request, the summary of changes, and a query from a file', t => {
   const one = work.json(['request', 'message-alpha-one-1']);
   assert.deepEqual([one.request.context_tokens, one.request.seconds, one.request.shape, one.position, one.shapeDiffersFromTheRequestBefore],
     [2100, 4, 'aaaaaaaaaaaaaaaa', { number: 2, of: 3, in: 'the main agent of its conversation' }, false]);
-  assert.deepEqual(one.toolCalls, [{ name: 'Read', origin: 'built in', input_size: 0, result_size: 0, outcome: 'succeeded' }]);
+  assert.deepEqual(one.toolCalls, [{ id: 'call-3', name: 'Read', origin: 'built in', input_size: 0, result_size: 0, outcome: 'succeeded' }]);
+  assert.equal(one.errors, 'no failed calls');
   assert.deepEqual([one.before.map((item: any) => item.id), one.after.map((item: any) => item.id)], [['message-alpha-one-0'], ['message-alpha-one-2']]);
   // The id of the request record and the start of an id find the same request; a subagent's requests are a thread of their own.
   assert.equal(work.json(['request', 'request-alpha-one-1', '--no-scan']).request.id, 'message-alpha-one-1');
@@ -215,6 +219,56 @@ test('request, the summary of changes, and a query from a file', t => {
   assert.equal(work.run(['sql', 'DELETE FROM requests', '--no-scan']).status, 1);
   assert.match(work.run(['frobnicate']).stderr, /"frobnicate" is not a verb of cc-insights/);
   assert.match(work.run(['help']).stdout, /compare <earlier> <recent>/);
+});
+
+test('request says why a call failed, from the log or its copy, and that text is never stored', t => {
+  const work = workspace(t);
+  const path = join(work.root, 'claude', 'projects', 'fixture', 'failing.jsonl'), data = join(work.root, 'data');
+  const stamp = { sessionId: 'failing', timestamp: at(4, 9), version: '2.1.0', cwd: 'C:/work/alpha' };
+  const long = 'Exit code 1\n\u001b[31mquoted-from-the-log\u001b[0m\r\n' + 'frame\n'.repeat(40) + 'the last line says why';
+  writeFileSync(path, line({ ...stamp, type: 'assistant', requestId: 'provider-failing', uuid: 'row-failing', message: { id: 'message-failing', model: 'claude-sonnet-5-5',
+    stop_reason: 'tool_use', content: ['a', 'b', 'c'].map(id => ({ type: 'tool_use', id: `failing-${id}`, name: id === 'c' ? 'Read' : 'Bash', input: {} })), usage: { output_tokens: 10 } } }) +
+    // The id of a call also stands in rows that hold no result.
+    line({ ...stamp, type: 'progress', note: { tool_use_id: 'failing-a' } }) +
+    line({ ...stamp, type: 'user', message: { content: [
+      { type: 'tool_result', tool_use_id: 'failing-a', is_error: true, content: long },
+      { type: 'tool_result', tool_use_id: 'failing-b', is_error: true, content: [{ type: 'text', text: '<tool_use_error>No such file.</tool_use_error>' }] },
+      { type: 'tool_result', tool_use_id: 'failing-c', content: 'fine' }] } }));
+  const errors = () => { const answer = work.json(['request', 'message-failing']); return [answer.errors, ...answer.toolCalls.map((call: any) => call.error)]; };
+  const expected = ['yes', `Exit code 1\nquoted-from-the-log\n…\n${'frame\n'.repeat(7)}the last line says why`, 'No such file.', undefined];
+  assert.deepEqual(errors(), expected);
+  assert.match(work.run(['request', 'message-failing', '--text']).stdout,
+    /Bash \(built in\).*reported_error\n {6}\| Exit code 1\n {6}\| quoted-from-the-log\n[\s\S]*\| No such file\.\n {4}Read[\s\S]*log +.*failing\.jsonl/);
+  for (const entry of readdirSync(data, { withFileTypes: true })) {
+    if (entry.isFile()) assert.ok(!readFileSync(join(data, entry.name)).includes('quoted-from-the-log'), entry.name);
+  }
+
+  rmSync(path);
+  assert.deepEqual(errors(), expected);
+  // A copy that cannot be read counts as no copy.
+  const db = new DatabaseSync(join(data, 'insights.sqlite'), { readOnly: true });
+  const copy = join(data, 'archive', String(db.prepare('SELECT stored FROM archive_files WHERE path = ?').get(path)!.stored));
+  db.close();
+  writeFileSync(copy, 'not a copy');
+  const gone = ['The log is gone and the archive has no copy of it, so why the calls failed is not known.', undefined, undefined, undefined];
+  assert.deepEqual(errors(), gone);
+  rmSync(copy);
+  assert.deepEqual(errors(), gone);
+});
+
+test('a session that still has the pane of an earlier version loaded gets quiet answers', t => {
+  const work = workspace(t);
+  // What that pane expects of a background pass and of a batch it hands over.
+  assert.deepEqual(work.json(['tick', 'due', ''], undefined, 'main.mts'), { steps: 0, busy: false });
+  assert.deepEqual(work.json(['capture'], '{"batches":[],"gaps":[],"transcript":null}', 'main.mts'), { version: 1, committed: true, transcript: null });
+  assert.equal(existsSync(join(work.root, 'data')), false);
+  // Its hook still reads the logs at a session start.
+  const pass = work.run(['collect', '--quiet'], undefined, 'main.mts');
+  assert.deepEqual([pass.status, pass.stdout, pass.stderr], [0, '', '']);
+  assert.deepEqual([work.json(['status', '--no-scan']).requests.count, work.json(['status', '--no-scan']).lastPass.startedBy], [8, 'hook']);
+  const opened = work.run(['explore', '-'], '{}', 'main.mts');
+  assert.equal(opened.status, 1);
+  assert.match(opened.stderr, /^The pane and this script were removed in version 0\.15\.0\./);
 });
 
 test('a new content that did not replace the one before it is a variant, not a growth', t => {
