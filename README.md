@@ -120,4 +120,4 @@ After that, the plugin reads what is new in the background when a session starts
 - The older [`/cc-insights` pane](docs/pane.md) still comes with the plugin, until a later version removes it
 - Something wrong or missing? [Open an issue](https://github.com/ossianravn/cc-insights/issues)
 
-An independent project, not made by or affiliated with Anthropic.
+An independent project, not made by or affiliated with Anthropic. Released under the [MIT license](LICENSE).

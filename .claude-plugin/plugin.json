@@ -2,5 +2,6 @@
   "name": "cc-insights",
   "version": "0.14.1",
   "description": "Find out what changed when Claude Code feels different: ask, compare your sessions, keep a report. Reads Claude Code's own logs on your computer.",
-  "author": { "name": "Ossian Ravn" }
+  "author": { "name": "Ossian Ravn" },
+  "license": "MIT"
 }
