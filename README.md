@@ -68,6 +68,8 @@ Further down, **What changed** lists the changes of each day, with Claude Code's
 
 A session counts once, however long it is, and needs at least 20 requests by the main agent. A difference is called clear only when the sessions themselves lie apart, and only between groups of at least five. It says that they differ, not why.
 
+When the sessions of two groups did not start alike, a note under the answer says so and names the context each began with. It appears when the typical first request of one group carried at least a quarter more context than that of the other. The difference may then come from your own setup, or from another kind of session.
+
 **The page is private.** It is one file, `pages/overview.html` in the data folder, and it needs no server and no connection. It holds numbers for each request and the names of your projects, tools, skills and instruction files, and no text from your conversations. It does not follow new requests by itself: build it again for that.
 
 Upgrading from 0.11.0 needs no action. One command answers differently: `compare --project` now counts sessions that worked from a folder beneath the project, which it used to leave out.

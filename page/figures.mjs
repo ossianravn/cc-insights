@@ -135,6 +135,25 @@ export function difference(item, before, after) {
   return { by, percent, apart, enough, clear: enough && large && Math.abs(apart) >= 2.6 && Math.sign(apart) === Math.sign(by) };
 }
 
+// Groups whose typical sessions started differently, by the context of their first request: what was loaded before the
+// work began. A difference between them can then come from the setup. This is looser than a clear difference on
+// purpose: in a small group that mixes two kinds of session the middle one moves before the sessions lie apart.
+// Levels are read against the one with most sessions. `named` is the pair the answer is about, and comes first.
+export function startsApart(groups, named) {
+  const most = groups.toSorted((a, b) => b.sessions.length - a.sessions.length)[0];
+  const pairs = groups.some(group => group.against) ? groups.filter(group => group.against).map(group => [group.against, group])
+    : groups.some(group => group.marker) ? [] : groups.filter(group => group !== most).map(group => [most, group]);
+  const found = [];
+  for (const [before, after] of [...(named ? [[named.before, named.after]] : []), ...pairs]) {
+    if (found.some(pair => pair.after === after || pair.before === after)) continue;
+    const [a, b] = [before, after].map(group => known(group.sessions.map(session => session.values.first)));
+    if ([[before, a], [after, b]].some(([group, values]) => group.sessions.length < few || 2 * values.length < group.sessions.length)) continue;
+    const from = middle(a), to = middle(b);
+    if (Math.max(from, to) >= 1.25 * Math.min(from, to)) found.push({ before, after, from, to });
+  }
+  return found;
+}
+
 // The difference to name first: of the marked groups against theirs, of the periods, or of two levels.
 export function strongest(item, groups) {
   const pairs = groups.some(group => group.against) ? groups.filter(group => group.against).map(group => [group.against, group])

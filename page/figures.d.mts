@@ -12,4 +12,5 @@ export function byPeriod(sessions: readonly Session[], split: number): Group[];
 export function byLevel(sessions: readonly Session[]): Group[];
 export function byExperiment(sessions: readonly Session[], from: number, to: number): Group[];
 export function difference(item: { key: string; unit: string }, before: Group, after: Group): Difference | null;
+export function startsApart(groups: readonly Group[], named?: { before: Group; after: Group } | null): { before: Group; after: Group; from: number; to: number }[];
 export function strongest(item: { key: string; unit: string }, groups: readonly Group[]): (Difference & { before: Group; after: Group }) | null;

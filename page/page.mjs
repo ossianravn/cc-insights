@@ -1,4 +1,4 @@
-import { byExperiment, byLevel, byPeriod, difference, few, inOrder, least, measures, middle, sessionsOf, strongest } from './figures.mjs';
+import { byExperiment, byLevel, byPeriod, difference, few, inOrder, least, measures, middle, sessionsOf, startsApart, strongest } from './figures.mjs';
 import { count, dayName, daysName, figure, modelName, moved, plural } from './words.mjs';
 
 // Draws the overview page from the data inside it. Names come from logs: they reach the page as text, never as markup.
@@ -128,6 +128,15 @@ function verdict(item) {
   return kind === 'levels' ? `${higher(item, pair)} at ${pair.after.title} than at ${pair.before.title}` : `${higher(item, pair)} with ${pair.after.title} ${beside[pair.after.where]}`;
 }
 
+// Whether the sessions began alike, in the words of the comparison. Not said of the measures that are the start itself.
+function started(item) {
+  const { kind, groups } = state, pair = strongest(item, groups);
+  if (item.start || item.key === 'first' || !pair?.enough) return null;
+  const where = { periods: (one, pair) => (one === pair.after ? one.since : 'before'), levels: one => `at ${one.title}`,
+    experiments: (one, pair) => (one === pair.after ? `with ${one.title}` : `without a marker ${{ same: 'on the same days', before: 'before it', after: 'after it' }[pair.after.where]}`) }[kind];
+  return startsApart(groups, pair).map((found, index) => `${figure(found.to, 'tokens', true)}${index ? '' : ' tokens of context'} ${where(found.after, found)}, ${figure(found.from, 'tokens', true)} ${where(found.before, found)}`).join('; ') || null;
+}
+
 // A round number at or above the largest value, and the steps of a scale up to it.
 function top(value) {
   if (!(value > 0)) return 1;
@@ -159,6 +168,10 @@ const radius = 4;
 function drawRows() {
   const item = chosen(), { groups } = state;
   $('verdict').textContent = verdict(item);
+  const start = started(item), sign = svg('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' });
+  sign.append(svg('path', { d: 'M8 2.5 14.5 13.5H1.5ZM8 6.5v3.5M8 11.9v.1' }));
+  $('caution').hidden = start === null;
+  $('caution').replaceChildren(...(start === null ? [] : [sign, el('span', '', `Started differently: ${start}`)]));
   $('unit').textContent = `${{ percent: 'percent', seconds: 'seconds' }[item.unit] ?? item.unit}, one dot per session`;
   const values = groups.flatMap(one => having(item, one.sessions).map(session => session.values[item.key]));
   for (const id of ['when-section', 'table-section', 'scale']) $(id).hidden = !values.length;
@@ -413,8 +426,9 @@ function drawQuestion() {
   const what = item.name.replace(/^[A-Z](?=[a-z])/, letter => letter.toLowerCase()), since = split === null ? '' : `, from ${dated(split)}`;
   const found = !pair?.clear ? null : kind === 'experiments' ? `${higher(item, pair)} with experiment ${pair.after.name} ${beside[pair.after.where]}` : verdict(item);
   const sides = { periods: `before and ${groups.at(-1)?.since}`, levels: 'at each thinking level', experiments: 'with and without an experiment marker' }[kind];
-  $('question').textContent = found ? `Use cc-insights. In my sessions with ${held}, ${what} is ${found}${since}. What else differs between those sessions, and which changes to Claude Code or to my own setup fall on the same days?`
-    : `Use cc-insights. Compare my sessions with ${held} ${sides}${since}. What differs between them, and which changes to Claude Code or to my own setup fall on the same days?`;
+  const start = started(item), apart = start ? ` They started differently: ${start}.` : '';
+  $('question').textContent = found ? `Use cc-insights. In my sessions with ${held}, ${what} is ${found}${since}.${apart} What else differs between those sessions, and which changes to Claude Code or to my own setup fall on the same days?`
+    : `Use cc-insights. Compare my sessions with ${held} ${sides}${since}.${apart} What differs between them, and which changes to Claude Code or to my own setup fall on the same days?`;
 }
 $('copy').onclick = async () => {
   try { await navigator.clipboard.writeText($('question').textContent); $('copy').textContent = 'Copied'; setTimeout(() => { $('copy').textContent = 'Copy'; }, 1500); }
@@ -434,6 +448,7 @@ function drawRests() {
     ['Sessions', `${count(sessions.length)} with at least ${least} requests by the main agent; ${count(short.length)} shorter left out`],
     ['Typical', `The middle session of a group, each session by its own ${chosen().mean ? 'mean' : 'middle'} request${kind === 'levels' ? '; under When, of each week with three or more' : ''}`],
     ...(kind === 'levels' ? [] : [['Arrows', kind === 'periods' ? 'The sessions of the two periods lie clearly apart, not only their middle ones' : 'The marked sessions lie clearly apart from those without a marker nearest in time']]),
+    ...(started(chosen()) ? [['Started differently', 'The typical first request of one group carried at least a quarter more context than that of the other']] : []),
     ...(kind === 'experiments' ? [['Marker', `An identifier Claude Code writes in its logs. What it switches on is not recorded${unrecorded ? `; ${plural(unrecorded, 'session')} without such a record left out` : ''}`]] : []),
     ['Requests', `${count(c.requests.count)} in ${plural(c.requests.conversations, 'conversation')}, ${at(c.requests.from)} to ${at(c.requests.to)}`],
     ['What was sent', c.whatWasSent.requests ? `${count(c.whatWasSent.requests)} requests with a record, from ${at(c.whatWasSent.from)}` : 'no records yet'],

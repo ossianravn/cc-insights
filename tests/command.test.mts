@@ -319,7 +319,7 @@ test('the overview page carries numbers without ids or wording, and its figures 
 });
 
 test('the page sets a marker beside the unmarked sessions of its own days, and names a difference only when the sessions lie apart', async () => {
-  const { byExperiment, byLevel, byPeriod, difference, measures, strongest } = await import('../page/figures.mjs');
+  const { byExperiment, byLevel, byPeriod, difference, measures, startsApart, strongest } = await import('../page/figures.mjs');
   const output = measures.find(item => item.key === 'output')!;
   const session = (day: number, value: number | null, experiment: string | null = 'none', level = 'high') =>
     ({ day, requests: 20, level, experiment, project: null, version: null, values: { output: value } });
@@ -341,6 +341,16 @@ test('the page sets a marker beside the unmarked sessions of its own days, and n
   // Levels stand in their own order, and the pair that lies furthest apart is named.
   const levels = byLevel([...many([1, 2, 3, 4, 5], 300).map(item => ({ ...item, level: 'max' })), ...many([1, 2, 3, 4, 5], 100).map(item => ({ ...item, level: 'low' })), ...many([1, 2, 3, 4, 5], 101)]);
   assert.deepEqual([levels.map(level => level.name), strongest(output, levels)!.after.name, strongest(output, levels)!.clear], [['low', 'high', 'max'], 'max', true]);
+  // Groups that began with other amounts of context are named, also when a few sessions of one kind sit among the other.
+  const begun = (contexts: (number | null)[], level = 'high', day = 1) => contexts.map(first => ({ ...session(day, 100, 'none', level), values: { output: 100, first } }));
+  const alike = byPeriod([...begun([90, 91, 92, 93, 94]), ...begun([80, 100, 101, 102, 103], 'high', 5)], 4), mixed = byPeriod([...begun([90, 91, 92, 93, 30]), ...begun([30, 31, 32, 90, 91], 'high', 5)], 4);
+  assert.deepEqual([startsApart(alike), startsApart(mixed).map(found => [found.before.name, found.after.name, found.from, found.to]), difference(measures.find(item => item.key === 'first')!, mixed[0]!, mixed[1]!)!.clear],
+    [[], [['before', 'since', 91, 32]], false]);
+  // Not of a small group, nor where most sessions have no record of their start.
+  assert.deepEqual([startsApart(byPeriod([...begun([90, 91, 92, 93]), ...begun([30, 30, 30, 30, 30], 'high', 5)], 4)), startsApart(byPeriod([...begun([90, 91, null, null, null]), ...begun([30, 30, 30, 30, 30], 'high', 5)], 4))], [[], []]);
+  // A level is read against the one with most sessions, and is named once.
+  const three = byLevel([...begun([30, 30, 30, 30, 30], 'low'), ...begun([90, 90, 90, 90, 90], 'high'), ...begun([90, 90, 90, 90, 90, 90], 'max')]);
+  assert.deepEqual([startsApart(three), startsApart(three, { before: three[0]!, after: three[1]! })].map(found => found.map(({ before, after }) => [before.name, after.name])), [[['max', 'low']], [['low', 'high']]]);
   // Nothing to compare is no difference at all.
   assert.equal(difference(output, { name: 'empty', sessions: [] }, levels[0]!), null);
 });
