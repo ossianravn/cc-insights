@@ -1,7 +1,7 @@
 // Takes the pictures of the README, light and dark, from the invented history that readme-history.mts writes.
 //   node probes/readme-pictures.mjs <history folder> <out folder> <folder of a project that has Playwright>
 // Playwright is not a dependency of this project: it is only needed here.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,20 +9,16 @@ import { pathToFileURL } from 'node:url';
 const [history, out, owner] = process.argv.slice(2).map(path => resolve(path));
 if (!owner) throw new Error('Give the history folder, the folder for the pictures and the folder of a project that has Playwright.');
 const { chromium } = createRequire(join(owner, 'package.json'))('playwright');
-const root = join(import.meta.dirname, '..'), browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
+const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
 mkdirSync(out, { recursive: true });
 
 const opus = 'model=claude-opus-5-5&level=xhigh', view = file => pathToFileURL(join(history, file)).href;
 // Each picture runs from the top of one element to the foot of another, at the width a README shows it.
 const pictures = {
   compare: { url: `${view('page.html')}#by=periods&split=since-45&measure=output&${opus}`, width: 920, ready: '#rests dt', from: '.page-header', to: '#when-section' },
-  levels: { url: `${view('page.html')}#by=levels&range=30&measure=output&model=claude-opus-5-5`, width: 920, ready: '#rests dt', from: '#toolbar', to: '.compare',
-    act: page => page.evaluate(() => { document.querySelector('.page-header').style.visibility = 'hidden'; }) },
   changes: { url: `${view('page.html')}#by=periods&split=since-20&measure=output&${opus}`, width: 920, ready: '#rests dt', from: '#changes-title', to: '#changes',
     act: async page => { await page.locator('#changes details').filter({ hasText: 'tickets' }).first().locator('summary').click(); await page.mouse.move(0, 0); } },
   report: { url: view('report.html'), width: 920, ready: 'h1', from: 'header', to: '.chart' },
-  flow: { url: pathToFileURL(join(import.meta.dirname, 'readme-flow.html')).href, width: 880, ready: '#flow', from: '#flow', to: '#flow', pad: 0,
-    act: page => page.evaluate(css => { const style = document.createElement('style'); style.textContent = css; document.head.prepend(style); }, readFileSync(join(root, 'page', 'base.css'), 'utf8')) },
 };
 
 await Promise.all(Object.entries(pictures).flatMap(([name, picture]) => ['light', 'dark'].map(async scheme => {
@@ -33,7 +29,7 @@ await Promise.all(Object.entries(pictures).flatMap(([name, picture]) => ['light'
   await page.locator(picture.ready).first().waitFor();
   await picture.act?.(page);
   await page.waitForFunction(() => document.getAnimations().every(item => item.playState !== 'running'));
-  const pad = picture.pad ?? 28;
+  const pad = 28;
   const [top, foot] = await page.evaluate(([from, to]) => [document.querySelector(from).getBoundingClientRect().top + scrollY, document.querySelector(to).getBoundingClientRect().bottom + scrollY], [picture.from, picture.to]);
   const y = Math.max(0, Math.floor(top) - pad), shot = await page.screenshot({ fullPage: true, clip: { x: 0, y, width: picture.width, height: Math.ceil(foot) + pad - y } });
   // A hairline and round corners, so that the picture stands apart from the page it is shown on.

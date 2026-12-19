@@ -1,6 +1,6 @@
 {
-  "question": "Every session seems to start with a fuller context than it used to. Was it the update on 9 November?",
-  "answer": "No, it was your own setup. Sessions have started with about 40,000 tokens since 12 November, up from 24,000. That day an MCP server named “tickets” was added, and its 24 tool definitions go along with every session in every project. The update to 9.2.0 three days earlier left the start as it was. Only the project “mobile-app” has used the server, so moving it there gives the other projects their room back.",
+  "question": "When did the context at the start of a session increase?",
+  "answer": "On 12 November, from about 24,000 to about 40,000 tokens. On that day, an MCP server named “tickets” was added. Claude Code sends its 24 tool definitions in every session. One project, “mobile-app”, uses the server.",
   "findings": [
     {
       "claim": "Sessions start with 65% more context since 12 November",
@@ -14,12 +14,12 @@
       }
     },
     {
-      "claim": "That day the server “tickets” was added, with 24 tools",
+      "claim": "The MCP server “tickets” was added on 12 November, with 24 tools",
       "basis": "recorded",
       "changes": { "since": "2026-11-12", "until": "2026-11-12" }
     },
     {
-      "claim": "The update to 9.2.0 did not move it",
+      "claim": "The context stayed the same after the update to 9.2.0",
       "basis": "recorded",
       "compare": {
         "earlier": "2026-11-02..2026-11-08",
@@ -29,7 +29,7 @@
       }
     },
     {
-      "claim": "Only the project “mobile-app” has used the server",
+      "claim": "One project, “mobile-app”, uses the server",
       "basis": "recorded",
       "sql": "SELECT replace(r.project, 'C:/work/', '') AS \"Project\", count(DISTINCT r.conversation) AS \"Sessions since\", count(DISTINCT CASE WHEN t.name LIKE 'mcp__tickets__%' THEN r.conversation END) AS \"Used tickets\" FROM requests r LEFT JOIN tool_calls t ON t.request = r.id WHERE r.day >= '2026-11-12' GROUP BY r.project ORDER BY 2 DESC"
     }

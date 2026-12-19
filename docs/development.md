@@ -10,14 +10,14 @@ To install a checkout in place of the published plugin, give its absolute folder
 
 ## The pictures in the README
 
-They show an invented history, never a real one. Two scripts make them:
+The pictures show example data. Two scripts make them:
 
 ```sh
 node probes/readme-history.mts <new folder>
 node probes/readme-pictures.mjs <new folder> docs/images <folder of a project that has Playwright>
 ```
 
-The first writes invented logs, reads them with the real command and builds the page and the report of `probes/readme-report.json`. The second photographs them, light and dark. The README repeats a few of their figures in the descriptions of the pictures, so change the two together.
+The first script writes example logs, reads them, and builds the Compare sessions page and the report in `probes/readme-report.json`. The second script takes the pictures, in light and dark. The alternative texts in the README contain figures from the pictures. Change them when the pictures change.
 
 ## Design and measurement notes
 

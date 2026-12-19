@@ -1,7 +1,7 @@
 {
   "name": "cc-insights",
   "version": "0.14.1",
-  "description": "Find out what changed when Claude Code feels different: ask, compare your sessions, keep a report. Reads Claude Code's own logs on your computer.",
+  "description": "Shows how your token usage, response times and tool calls change over time. Lists changes to Claude Code and to your setup by date.",
   "author": { "name": "Ossian Ravn" },
   "license": "MIT"
 }
