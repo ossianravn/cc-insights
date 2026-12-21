@@ -14,6 +14,17 @@ To update the plugin:
 
 Your history stays in the database.
 
+## Version 0.16.0
+
+No action is needed. The Compare sessions page has a new layout:
+
+- The page is light, also when your computer uses dark mode. To change it to dark, use the switch at the top of the page.
+- The colour and shape of a mark show the experiment ID of a session, in all comparisons. Earlier versions called the ID a marker, and showed it on **Experiments** only.
+- The column **Typical** is now **Median**. The figures are the same.
+- The names of measures now contain their unit, such as **Output tokens per request**.
+- The table of measures shows how much each value went up or down.
+- The list of changes shows the size of each text before and after the change.
+
 ## Version 0.15.0
 
 This version removes the pane inside Claude Code, and its commands `/cc-insights` and `/insights-probe`. You now ask Claude, open the Compare sessions page, or use the `cc-insights` command.

@@ -34,7 +34,7 @@ function listed() {
 }
 
 export type Entry = { day: number; side: 'claude' | 'setup' | 'choice'; kind: string; name: string; change: string;
-  before: number | null; after: number | null; count: number; variant: boolean };
+  before: number | null; after: number | null; longer: number; shorter: number; count: number; variant: boolean };
 
 // What a tool or a skill arrives with: a tool's MCP server, a skill's plugin (the part of its name before the colon).
 const family = (row: Change) => (row.kind === 'tool' && row.origin !== 'built in' ? row.server
@@ -82,10 +82,14 @@ export function entries(rows: readonly Change[], first: number): Entry[] {
     if (held) held.rows.push(row); else groups.set(key, { rows: [row], group });
   }
   return [...groups.values()].map(({ rows: found, group }) => {
-    const row = found[0]!, folded = group !== null && found.length > 1;
+    // One subject can change several times in a day: it went from its first size to its last.
+    const row = found[0]!, sizes = new Map<string, { before: number | null; after: number | null }>();
+    for (const item of found) sizes.set(item.subject, { before: sizes.has(item.subject) ? sizes.get(item.subject)!.before : item.size_before, after: item.size_after });
+    const subjects = [...sizes.values()], total = (side: 'before' | 'after') => (subjects.every(item => item[side] !== null) ? subjects.reduce((sum, item) => sum + item[side]!, 0) : null);
+    const moved = (way: number) => subjects.filter(item => item.before !== null && item.after !== null && Math.sign(item.after - item.before) === way).length;
     return { day: dayNumber(row.day) - first, side: sideOf(row), kind: kindOf(row),
-      name: nameOf(row, folded ? group : null), change: row.change, variant: row.variant === 1, count: folded ? found.length : 1,
-      before: folded ? null : row.size_before, after: folded ? null : found.at(-1)!.size_after };
+      name: nameOf(row, subjects.length > 1 ? group : null), change: row.change, variant: row.variant === 1, count: subjects.length,
+      before: total('before'), after: total('after'), longer: moved(1), shorter: moved(-1) };
   });
 }
 
@@ -123,7 +127,7 @@ export function pageData(db: DatabaseSync, path: string, dataFolder: string, now
     seconds: column(row => row.seconds), resolved: column(row => { const call = calls.get(row.id); return call ? call.succeeded + call.failed : 0; }),
     failed: column(row => calls.get(row.id)?.failed ?? 0),
   };
-  // What holds for a whole conversation, by its place: the marker it was given and the client it began with.
+  // What holds for a whole conversation, by its place: the experiment ID it was given and the client it began with.
   const opening = new Map<string, typeof rows[number]>();
   for (const row of rows) if (!opening.has(row.conversation)) opening.set(row.conversation, row);
   const perConversation = { experiment: [...opening.values()].map(row => experiments.place(row.experiment)), client: [...opening.values()].map(row => clients.place(row.client_version)) };

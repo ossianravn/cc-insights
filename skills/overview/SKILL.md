@@ -1,6 +1,6 @@
 ---
 name: overview
-description: Open a page in the browser that compares Claude Code sessions, before and after an update, by thinking level, or with and without an experiment identifier, and lists what changed each day. Use when the user wants to see or browse their usage, or how sessions differ. For why something changed, use investigate.
+description: Open a page in the browser that compares Claude Code sessions, before and after an update, by thinking level, or with and without an experiment ID, and lists what changed each day. Use when the user wants to see or browse their usage, or how sessions differ. For why something changed, use investigate.
 ---
 
 # Open the overview page

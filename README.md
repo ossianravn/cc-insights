@@ -11,7 +11,7 @@ For example, it can show that:
 <p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/compare-dark.webp">
-  <img alt="The Compare sessions page. It compares output per request before and after version 9.4.0. Each session is a dot. The typical value is 661 tokens before the update and 933 tokens after it." src="docs/images/compare-light.webp">
+  <img alt="The Compare sessions page. It compares output tokens per request before and after version 9.4.0. Each mark is one session. The median is 661 tokens before the update and 933 tokens after it. Blue diamonds are sessions with the experiment ID 5be1c0." src="docs/images/compare-light.webp">
 </picture>
 </p>
 
@@ -52,22 +52,22 @@ To update the plugin, run `claude plugin update cc-insights@cc-insights-dev`. Th
 
 ## Compare sessions
 
-The Compare sessions page compares groups of sessions. Each dot is one session. The vertical line and the **Typical** column show the median of the group. The page includes sessions with 20 or more requests.
+The Compare sessions page compares groups of sessions. Each mark is one session. The **Median** column shows the middle value of the group: half of the sessions are higher, and half are lower. The page includes sessions with 20 or more requests.
 
 | Comparison | Groups |
 | --- | --- |
 | Periods | Before and after a Claude Code update, or the last 7, 14 or 30 days and the same number of days before them |
 | Thinking levels | Low, medium, high, xhigh and max |
-| Experiments | Sessions with an experiment identifier, and other sessions. Claude Code adds the identifiers. |
+| Experiments | Sessions with an experiment ID, and other sessions. Claude Code writes the ID in its logs. |
 
 You can filter by model, thinking level and project. The page shows 16 measures, such as output, response time, context size, cache use and failed tool calls.
 
-The page also lists changes by date. One column shows changes to Claude Code, such as the system prompt, built-in tools and beta flags. The other column shows changes to your setup, such as instruction files, skills and MCP servers.
+The page also lists changes by day. One column shows changes to Claude Code, such as the system prompt, built-in tools and beta flags. The other column shows changes to your setup, such as instruction files, skills and MCP servers. Open a day to see the size of each text before and after the change.
 
 <p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/changes-dark.webp">
-  <img alt="The list of changes by date. Changes to Claude Code and changes to your setup are in separate columns. The row for 12 November is open. It shows that an MCP server named tickets was added, with 24 tools." src="docs/images/changes-light.webp">
+  <img alt="The list of changes by date. Changes to Claude Code and changes to your setup are in separate columns. Two days are open. On 4 December, the Doing tasks section of the system prompt became 1,700 characters longer and the Bash tool 600 characters shorter. On 12 November, an MCP server named tickets is new, with 24 tools." src="docs/images/changes-light.webp">
 </picture>
 </p>
 

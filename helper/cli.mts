@@ -19,7 +19,7 @@ import { pluginVersion, status, statusText } from './status.mts';
 
 const usage = `cc-insights: what Claude Code sent and got back, from its own logs. Every verb prints JSON; add --text for lines to read.
 
-  status                                    what the answers rest on: period, logs read, archive, last pass, problems
+  status                                    what the ledger covers: period, logs read, archive, last pass, problems
   scan [--all]                              read the logs now (--all: until nothing is left)
   changes [--since <date>] [--until <date>] [--kind <kind>]... [--summary]
                                             what changed, in order; --summary counts per day
@@ -134,7 +134,7 @@ async function main([verb, ...rest]: string[]) {
           const pass = await collect(writer, folder, 20_000, 'command') as Record<string, any>;
           if (pass.ran && pass.elapsed >= 19_000) process.stderr.write('Note: the logs are not read to the end yet. "cc-insights scan --all" reads the rest.\n');
         } catch (error) {
-          process.stderr.write(`Note: the logs could not be read just now (${String(error instanceof Error ? error.message : error).slice(0, 120)}). The answer rests on the last pass.\n`);
+          process.stderr.write(`Note: the logs could not be read just now (${String(error instanceof Error ? error.message : error).slice(0, 120)}). The answer uses the last pass.\n`);
         }
       }
     }

@@ -141,8 +141,8 @@ function changed(db: DatabaseSync, value: unknown, place: string): Pick<Finding,
   const found = changes(db, { since, until, kinds }).changes;
   const day = (entry: Entry) => new Date(entry.day * 86_400_000).toISOString().slice(0, 10);
   const rows = ([[false, found.filter(row => !ownAgent(row))], [true, found.filter(ownAgent)]] as const).flatMap(([agent, part]) => entries(part, 0).map(entry => ({
-    day: day(entry), kind: entry.kind, name: entry.name, change: entry.variant ? 'new variant' : entry.change, before: entry.variant ? null : entry.before,
-    after: entry.after, count: entry.count, own: agent || entry.side === 'setup' })))
+    day: day(entry), kind: entry.kind, name: entry.name, change: entry.variant ? 'new variant' : entry.change, before: entry.variant || entry.count > 1 ? null : entry.before,
+    after: entry.count > 1 ? null : entry.after, count: entry.count, own: agent || entry.side === 'setup' })))
     .filter(row => !wanted || wanted.some(text => row.name.toLowerCase().includes(text)))
     .sort((a, b) => (a.day !== b.day ? (a.day < b.day ? -1 : 1) : Number(b.kind === 'client version') - Number(a.kind === 'client version')));
   if (!rows.length) throw new Error(`${place}: no recorded change matches. "cc-insights changes --since ${since} --until ${until} --text" lists what there is.`);
@@ -169,7 +169,7 @@ export function makeReport(db: DatabaseSync, value: unknown, cli: string, now = 
     const place = `finding ${index + 1}`, found = only(item, place, ['claim', 'basis', 'text', 'private', 'compare', 'changes', 'sql']);
     if (found.basis !== 'recorded' && found.basis !== 'inferred') throw new Error(`${place}.basis must be "recorded" (what was sent or counted) or "inferred" (what the figures suggest).`);
     const sources = (['compare', 'changes', 'sql'] as const).filter(name => found[name] !== undefined);
-    if (sources.length !== 1) throw new Error(`${place} needs one of compare, changes and sql: the query its claim rests on.`);
+    if (sources.length !== 1) throw new Error(`${place} needs one of compare, changes and sql: the query behind its claim.`);
     const source = sources[0]!, at = `${place}.${source}`;
     const answered = () => {
       try { return source === 'compare' ? compared(db, found.compare, at, made) : source === 'changes' ? changed(db, found.changes, at) : queried(db, found.sql, at); }

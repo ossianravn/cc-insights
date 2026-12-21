@@ -89,7 +89,9 @@ function chartHtml(chart: Chart): string {
     split > 14 && split < 86 ? `<span style="left:${percent(split)}">${dayText(chart.recent.from)}</span>` : '', `<span class="at-end" style="left:100%">${dayText(chart.to)}</span>`].join('');
   const said = [['earlier', chart.earlier], ['recent', chart.recent]].map(([name, of]) => `${name} ${span(of as Span)}: ${figure((of as Chart['earlier']).level, chart.unit)}`).join('; ');
   const scale = (value: number) => figure(value, chart.unit, true).replace('.0%', '%').replace('.0 s', ' s');
-  return `<figure class="chart"><figcaption>${escape(chart.measure)} <span>${chart.each ? `${chart.unit}, one dot per ${singular(chart.of)}` : `${chart.unit} a day`}</span></figcaption>
+  // The unit is written where the name of the measure does not hold it.
+  const unit = chart.measure.toLowerCase().includes(chart.unit) ? '' : chart.unit, key = chart.each ? `one dot per ${singular(chart.of)}` : 'one dot per day';
+  return `<figure class="chart"><figcaption>${escape(chart.measure)} <span>${unit ? `${unit}, ${key}` : key}</span></figcaption>
 <div class="updates" aria-hidden="true">${labels}</div>
 <div class="plot"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="${escape(chart.measure)}. ${escape(said)}">${band(chart.earlier, 'earlier')}${band(chart.recent, 'recent')}<path class="grid" d="M0 0H100M0 50H100M0 100H100"/>${marks}${line}${dots}${level(chart.earlier, 'earlier')}${level(chart.recent, 'recent')}</svg>
 <div class="scale" aria-hidden="true"><span>${scale(top)}</span><span>${scale(top / 2)}</span><span>0</span></div></div>
@@ -105,7 +107,7 @@ function comparedHtml(compare: Compared, chart: Chart | undefined, first: boolea
     const based = `${count(row.earlier.n)} and ${things(row.recent.n, row.of)}`;
     return `<div class="measure"><p class="measure-name">${escape(row.measure)}${unitText(row) ? ` <span>${unitText(row)}</span>` : ''}</p><div class="bars" aria-hidden="true">${bar(before)}${bar(after)}</div>
 <p class="measure-figure"><span class="was">${figure(before, row.unit)}</span><b>${figure(after, row.unit)}</b><span>${moved(row.rate ? row.mean : row.median, row.unit)}</span></p>
-<p class="measure-basis">${row.rate ? '' : `Median; the mean went ${figure(row.earlier.mean, row.unit)} → ${figure(row.recent.mean, row.unit)}. `}<span${thin(row) ? ' class="thin"' : ''}>Rests on ${based}.</span></p></div>`;
+<p class="measure-basis">${row.rate ? '' : `Median; the mean went ${figure(row.earlier.mean, row.unit)} → ${figure(row.recent.mean, row.unit)}. `}<span${thin(row) ? ' class="thin"' : ''}>Based on ${based}.</span></p></div>`;
   }).join('');
   return `<div class="periods">${key('Earlier', 'earlier', compare.earlier)}${key('Recent', 'recent', compare.recent)}${held ? `<p class="held">${escape(held)}</p>` : ''}</div>
 ${chart ? chartHtml(chart) : ''}
@@ -154,7 +156,7 @@ export function reportHtml(report: Report): string {
   const body = `<header><p class="built">Claude Code report, ${builtOn(report)}</p><h1>${inline(report.question)}</h1>${paragraphs(report.answer, 'answer')}</header>
 ${report.findings.map(item => findingHtml(item, report)).join('\n')}
 ${report.notShown.length ? `<section><h2>What the logs do not show</h2><ul class="not-shown">${report.notShown.map(item => `<li>${inline(item)}</li>`).join('')}</ul></section>` : ''}
-<section><h2>What this rests on</h2><dl class="coverage"><dt>Period</dt><dd>${dayText(covers.from)} – ${dayText(covers.to, { year: 'numeric' })}, ${plural(covers.requests, 'request')}</dd>
+<section><h2>About the data</h2><dl class="coverage"><dt>Period</dt><dd>${dayText(covers.from)} – ${dayText(covers.to, { year: 'numeric' })}, ${plural(covers.requests, 'request')}</dd>
 <dt>Claude Code</dt><dd>${escape(versionsText(covers))}, on ${escape(report.platform)}</dd><dt>Source</dt><dd>Claude Code’s own logs on one computer, read by cc-insights ${escape(report.cli)}</dd></dl></section>`;
   const filled: Record<string, string> = { title: escape(report.question), style: asset('base.css') + asset('report.css'), body };
   return asset('report.html').replace(/<!--(title|style|body)-->/g, (_, name: string) => filled[name]!);
@@ -174,7 +176,7 @@ function findingText(finding: Finding, report: Report): string {
     const value = (side: { mean: number | null; median: number | null }, rate: boolean, unit: string) => (rate ? figure(side.mean, unit) : `${figure(side.median, unit)} (mean ${figure(side.mean, unit)})`);
     const of = (side: Compared['earlier']) => `${span(side)}: ${plural(side.requests, 'request')} in ${plural(side.conversations, 'conversation')}`;
     lines.push(`${held ? `${safe(held)}. ` : ''}Earlier is ${of(compare.earlier)}. Recent is ${of(compare.recent)}.`);
-    lines.push(tableText(['Median (mean)', 'Earlier', 'Recent', 'Change', 'Rests on'],
+    lines.push(tableText(['Median (mean)', 'Earlier', 'Recent', 'Change', 'Based on'],
       compare.rows.map(row => [`${safe(row.measure)}${unitText(row) ? `, ${unitText(row)}` : ''}`, value(row.earlier, row.rate, row.unit), value(row.recent, row.rate, row.unit),
         moved(row.rate ? row.mean : row.median, row.unit), `${count(row.earlier.n)} and ${things(row.recent.n, row.of)}`]), [false, true, true, true, false]));
     if (differs) lines.push(safe(differs));
@@ -191,5 +193,5 @@ export function reportText(report: Report): string {
   const { covers } = report;
   return [`# ${prose(report.question)}`, prose(report.answer), ...report.findings.map(item => findingText(item, report)),
     ...(report.notShown.length ? ['## What the logs do not show', report.notShown.map(item => `- ${prose(item)}`).join('\n')] : []),
-    '## What this rests on', `${dayText(covers.from)} – ${dayText(covers.to, { year: 'numeric' })}, ${plural(covers.requests, 'request')}. Claude Code ${versionsText(covers)}, on ${report.platform}. Figures from Claude Code's own logs on one computer, read by cc-insights ${report.cli}.`].join('\n\n') + '\n';
+    '## About the data', `${dayText(covers.from)} – ${dayText(covers.to, { year: 'numeric' })}, ${plural(covers.requests, 'request')}. Claude Code ${versionsText(covers)}, on ${report.platform}. Figures from Claude Code's own logs on one computer, read by cc-insights ${report.cli}.`].join('\n\n') + '\n';
 }

@@ -321,7 +321,7 @@ export function compare(db: DatabaseSync, earlier: Period, recent: Period, filte
     if (s.rows.length && without / s.rows.length >= 0.05) {
       const why = typeof recordsFrom !== 'string' ? 'this ledger holds no such records yet'
         : s.span.from < recordsFrom ? `those records begin ${recordsFrom}` : 'some logs do not carry it';
-      notes.push(`${without.toLocaleString('en-US')} of the ${s.rows.length.toLocaleString('en-US')} requests in the ${name} period have no record of what was sent (${why}). Response seconds and the sizes at the start of a conversation rest on the others.`);
+      notes.push(`${without.toLocaleString('en-US')} of the ${s.rows.length.toLocaleString('en-US')} requests in the ${name} period have no record of what was sent (${why}). Response seconds and the sizes at the start of a conversation come from the others.`);
     }
   }
   // A period that spans an update mixes before and after, and two periods that both lie after it look alike.
@@ -333,7 +333,7 @@ export function compare(db: DatabaseSync, earlier: Period, recent: Period, filte
     if (found.length) notes.push(`The ${name} period spans ${found.length === 1 ? 'an update' : 'updates'} of Claude Code: ${found.map(item => `${item.version} was first seen on ${item.day}`).join(', ')}. ` +
       `It mixes requests from before and after. To see what came with ${found.length === 1 ? 'it' : 'one of them'}, split at its day: compare --around ${found.at(-1)!.day}.`);
   }
-  if (measures.some(item => item.few)) notes.push(`A figure marked with * rests on fewer than ${few} in one of the periods.`);
+  if (measures.some(item => item.few)) notes.push(`A figure marked with * comes from fewer than ${few} in one of the periods.`);
   if (recent.to > new Date().toISOString()) notes.push('The recent period is still running.');
   notes.push('Conversations that are still going count as they stand, so "requests in the conversation" runs low for the recent period.');
   return { earlier: summary(a), recent: summary(b), filters, measures, mix, updatesInside,

@@ -15,23 +15,35 @@ mkdirSync(out, { recursive: true });
 const opus = 'model=claude-opus-5-5&level=xhigh', view = file => pathToFileURL(join(history, file)).href;
 // Each picture runs from the top of one element to the foot of another, at the width a README shows it.
 const pictures = {
-  compare: { url: `${view('page.html')}#by=periods&split=since-45&measure=output&${opus}`, width: 920, ready: '#rests dt', from: '.page-header', to: '#when-section' },
-  changes: { url: `${view('page.html')}#by=periods&split=since-20&measure=output&${opus}`, width: 920, ready: '#rests dt', from: '#changes-title', to: '#changes',
-    act: async page => { await page.locator('#changes details').filter({ hasText: 'tickets' }).first().locator('summary').click(); await page.mouse.move(0, 0); } },
+  compare: { url: `${view('page.html')}#by=periods&split=since-45&measure=output&${opus}`, width: 920, ready: '#facts dt', from: '.page-header', to: '#when-section', foot: 14 },
+  changes: { url: `${view('page.html')}#by=periods&split=since-20&measure=output&${opus}`, width: 920, ready: '#facts dt', from: 'section:has(#changes)', to: 'section:has(#changes)', head: 14, foot: 14, open: 'tickets' },
   report: { url: view('report.html'), width: 920, ready: 'h1', from: 'header', to: '.chart' },
 };
 
 await Promise.all(Object.entries(pictures).flatMap(([name, picture]) => ['light', 'dark'].map(async scheme => {
   const context = await browser.newContext({ viewport: { width: picture.width, height: 900 }, deviceScaleFactor: 2, colorScheme: scheme });
+  // The overview page is dark by its own switch, a report by the setting of the computer.
+  if (scheme === 'dark') await context.addInitScript(() => { try { localStorage.setItem('cc-insights-theme', 'dark'); } catch { /* A page without storage. */ } });
   const page = await context.newPage();
   page.on('pageerror', error => { throw error; });
   await page.goto(picture.url);
   await page.locator(picture.ready).first().waitFor();
-  await picture.act?.(page);
+  if (picture.open) {
+    // The newest day is open from the start. A day's table is made when it is opened, so each other day is opened to
+    // look for the word, and closed again without it.
+    for (const day of (await page.locator('#changes details').all()).slice(1)) {
+      await day.locator('summary').click();
+      await day.locator('.change-detail').waitFor();
+      if ((await day.innerText()).includes(picture.open)) break;
+      await day.locator('summary').click();
+    }
+    await page.mouse.move(0, 0);
+  }
   await page.waitForFunction(() => document.getAnimations().every(item => item.playState !== 'running'));
-  const pad = 28;
+  // Less room where another card stands close.
+  const { head = 28, foot: below = 28 } = picture;
   const [top, foot] = await page.evaluate(([from, to]) => [document.querySelector(from).getBoundingClientRect().top + scrollY, document.querySelector(to).getBoundingClientRect().bottom + scrollY], [picture.from, picture.to]);
-  const y = Math.max(0, Math.floor(top) - pad), shot = await page.screenshot({ fullPage: true, clip: { x: 0, y, width: picture.width, height: Math.ceil(foot) + pad - y } });
+  const y = Math.max(0, Math.floor(top) - head), shot = await page.screenshot({ fullPage: true, clip: { x: 0, y, width: picture.width, height: Math.ceil(foot) + below - y } });
   // A hairline and round corners, so that the picture stands apart from the page it is shown on.
   await page.goto('about:blank');
   await page.setContent(`<body style="margin:0;background:none"><img id="framed" style="display:block;box-sizing:border-box;width:${picture.width}px;border-radius:12px;border:1px solid ${scheme === 'dark' ? '#3d444d' : '#d1d9e0'}" src="data:image/png;base64,${shot.toString('base64')}">`);

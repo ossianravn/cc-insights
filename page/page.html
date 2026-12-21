@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Claude Code: compare sessions</title>
+<script>try { if (localStorage.getItem('cc-insights-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch { /* Storage is switched off: the page is light. */ }</script>
 <style><!--style--></style>
 </head>
 <body>
@@ -13,52 +13,66 @@
   <header class="page-header">
     <h1>Compare sessions</h1>
     <p class="built" id="built"></p>
+    <fieldset class="segments theme" id="theme" aria-label="Appearance">
+      <label title="Light"><input type="radio" name="theme" value="light" aria-label="Light" checked><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.75"/><path d="M8 1.5v1.25M8 13.25v1.25M1.5 8h1.25M13.25 8h1.25M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9"/></svg></label>
+      <label title="Dark"><input type="radio" name="theme" value="dark" aria-label="Dark"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 9.6A5.75 5.75 0 0 1 6.4 2.5a5.75 5.75 0 1 0 7.1 7.1Z"/></svg></label>
+    </fieldset>
   </header>
   <ul class="problems" id="problems" hidden></ul>
   <form class="toolbar" id="toolbar">
-    <fieldset class="segments" aria-label="Compare">
-      <label><input type="radio" name="by" value="periods" checked>Periods</label>
-      <label><input type="radio" name="by" value="levels">Thinking levels</label>
-      <label><input type="radio" name="by" value="experiments">Experiments</label>
-    </fieldset>
+    <div class="field"><span id="by-name">Compare</span>
+      <fieldset class="segments" aria-labelledby="by-name">
+        <label><input type="radio" name="by" value="periods" checked>Periods</label>
+        <label><input type="radio" name="by" value="levels">Thinking levels</label>
+        <label><input type="radio" name="by" value="experiments">Experiments</label>
+      </fieldset>
+    </div>
     <div class="filters">
-      <select id="split" aria-label="Periods"></select>
-      <select id="range" aria-label="Days"></select>
-      <select id="model" aria-label="Model"></select>
-      <select id="level" aria-label="Thinking level"></select>
-      <select id="project" aria-label="Project"></select>
+      <label class="field"><span>Period</span><select id="split"></select></label>
+      <label class="field"><span>Period</span><select id="range"></select></label>
+      <label class="field"><span>Model</span><select id="model"></select></label>
+      <label class="field"><span>Thinking level</span><select id="level"></select></label>
+      <label class="field"><span>Project</span><select id="project"></select></label>
     </div>
   </form>
-  <section class="compare" aria-label="How different">
+  <section class="card" aria-label="Comparison">
     <div class="finding"><select id="measure" aria-label="Measure"></select><h2 id="verdict" role="status"></h2></div>
-    <p class="caution" id="caution" role="status" hidden></p>
-    <div class="compare-head"><div class="unit" id="unit"></div><div class="column">Typical</div><div class="column">Sessions</div></div>
+    <p class="about" id="about"></p>
+    <div class="caution" id="caution" role="status" hidden></div>
+    <div class="legend" id="legend" hidden></div>
+    <div class="compare-head" id="compare-head"><div id="of"></div><div class="key">Each mark is one session. The vertical line is the median.</div><div class="column">Median</div><div class="column">Sessions</div></div>
     <div id="rows"></div>
     <div class="scale" id="scale"></div>
   </section>
-  <section aria-labelledby="when-title" id="when-section">
-    <h2 id="when-title">When</h2>
-    <div class="when-plot" id="when"></div>
+  <section class="card" aria-labelledby="when-title" id="when-section">
+    <div class="card-head"><h2 id="when-title">Sessions by date</h2><p class="key" id="when-key"></p></div>
+    <div class="when"><div class="when-side" id="when-side"></div><div class="when-plot" id="when"></div></div>
   </section>
-  <section aria-labelledby="table-title" id="table-section">
-    <h2 id="table-title">Every measure</h2>
+  <section class="card" aria-labelledby="table-title" id="table-section">
+    <div class="card-head"><h2 id="table-title">All measures</h2><p class="key" id="table-key"></p></div>
     <div class="scroll" id="table"></div>
   </section>
-  <section aria-labelledby="changes-title">
-    <h2 id="changes-title">What changed</h2>
+  <section class="card" aria-labelledby="changes-title">
+    <div class="card-head"><h2 id="changes-title">Changes by day</h2>
+      <fieldset class="segments small" id="side" aria-label="Whose changes">
+        <label><input type="radio" name="side" value="all" checked>All</label>
+        <label><input type="radio" name="side" value="claude">Claude Code</label>
+        <label><input type="radio" name="side" value="setup">Your setup</label>
+      </fieldset>
+    </div>
     <div class="changes" id="changes"></div>
   </section>
-  <section aria-labelledby="ask-title">
-    <h2 id="ask-title">Ask Claude</h2>
+  <section class="card" aria-labelledby="ask-title">
+    <div class="card-head"><h2 id="ask-title">Ask Claude about this comparison</h2></div>
     <div class="ask"><p id="question"></p><button type="button" class="button" id="copy">Copy</button></div>
   </section>
-  <section aria-labelledby="reports-title" id="reports-section" hidden>
-    <h2 id="reports-title">Saved reports</h2>
+  <section class="card" aria-labelledby="reports-title" id="reports-section" hidden>
+    <div class="card-head"><h2 id="reports-title">Saved reports</h2></div>
     <ul class="reports" id="reports"></ul>
   </section>
-  <section aria-labelledby="rests-title">
-    <h2 id="rests-title">What this rests on</h2>
-    <dl class="coverage" id="rests"></dl>
+  <section class="card" aria-labelledby="data-title">
+    <div class="card-head"><h2 id="data-title">About the data</h2></div>
+    <div class="facts" id="facts"></div>
   </section>
 </main>
 <div class="tip" id="tip" hidden></div>

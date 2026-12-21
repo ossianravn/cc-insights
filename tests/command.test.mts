@@ -165,7 +165,7 @@ test('compare sets two periods beside each other, with a median and a count for 
   assert.match(text, /The periods differ in model, main agent or subagent, project\. Compare again with --model or --scope or --project/);
 });
 
-test('a question has the logs read first, and status says what the answers rest on', t => {
+test('a question has the logs read first, and status says what the ledger covers', t => {
   const work = workspace(t);
   // Nothing has been read yet: the first question starts a pass by itself.
   const first = work.json(['status']);
@@ -341,6 +341,10 @@ test('the overview page carries numbers without ids or wording, and its figures 
     'setup: instruction file work/beta/CLAUDE.md added',
     'setup: instruction file work/beta/more.md added',
     'setup: skill three added']);
+  // A text that changed says which way its length went, for each text behind the entry.
+  for (const entry of data.changes) assert.ok(entry.longer + entry.shorter <= entry.count && (entry.change === 'changed' || entry.longer + entry.shorter === 0), `${entry.name} ${entry.change}`);
+  const bash = data.changes.find((entry: any) => entry.name === 'Bash' && entry.change === 'changed');
+  assert.deepEqual([bash.count, bash.longer, bash.shorter], [1, Number(bash.after > bash.before), Number(bash.after < bash.before)]);
   for (const kept of ['alpha-one', 'beta-one', 'message-', 'request-', 'call-', 'synthetic agent', 'Runs a command', 'Rules one', 'more rules', 'How to search']) assert.ok(!json.includes(kept), `the page holds "${kept}"`);
 
   // The script inside is one module that fetches nothing.
@@ -372,13 +376,14 @@ test('the overview page carries numbers without ids or wording, and its figures 
   assert.equal(work.run(['compare', '2026-11-02', '2026-11-03', '--project', 'C:/work/alp', '--no-scan']).status, 1);
 });
 
-test('the page sets a marker beside the unmarked sessions of its own days, and names a difference only when the sessions lie apart', async () => {
-  const { byExperiment, byLevel, byPeriod, difference, measures, startsApart, strongest } = await import('../page/figures.mjs');
+test('the page sets an experiment ID beside the sessions without one on its own days, and names a difference only when the sessions lie apart', async () => {
+  const { byExperiment, byLevel, byPeriod, difference, measures, startsApart, strongest, taggedApart } = await import('../page/figures.mjs');
+  const { turned } = await import('../page/words.mjs');
   const output = measures.find(item => item.key === 'output')!;
   const session = (day: number, value: number | null, experiment: string | null = 'none', level = 'high') =>
     ({ day, requests: 20, level, experiment, project: null, version: null, values: { output: value } });
   const many = (days: number[], value: number, experiment?: string) => days.map((day, index) => session(day, value + index, experiment));
-  // Unmarked from day 0 to 9; marker a on 10 to 12, b on 13 and 14, with unmarked sessions between them; then unmarked; then c alone on 20.
+  // No ID from day 0 to 9; a on 10 to 12, b on 13 and 14, with sessions without one between them; then no ID; then c alone on 20.
   const sessions = [...many([0, 2, 4, 6, 8, 9], 100), ...many([10, 10, 11, 12, 12], 200, 'a'), ...many([13, 13, 14, 14, 14], 100, 'b'), ...many([10, 11, 12, 13, 14], 101),
     ...many([15, 16, 17], 100), ...many([20, 20, 20, 20, 20], 50, 'c'), session(12, 900, null)];
   const groups = byExperiment(sessions, 0, 21);
@@ -405,6 +410,13 @@ test('the page sets a marker beside the unmarked sessions of its own days, and n
   // A level is read against the one with most sessions, and is named once.
   const three = byLevel([...begun([30, 30, 30, 30, 30], 'low'), ...begun([90, 90, 90, 90, 90], 'high'), ...begun([90, 90, 90, 90, 90, 90], 'max')]);
   assert.deepEqual([startsApart(three), startsApart(three, { before: three[0]!, after: three[1]! })].map(found => found.map(({ before, after }) => [before.name, after.name])), [[['max', 'low']], [['low', 'high']]]);
+  // Periods in which IDs are not equally common are named, with the sessions that have a record as the whole.
+  const tagged = (ids: (string | null)[], day: number) => ids.map(id => session(day, 100, id)), some = ['a', 'a', 'none', 'none', 'none', null];
+  const shares = (one: (string | null)[], other: (string | null)[]) => { const [earlier, later] = byPeriod([...tagged(one, 1), ...tagged(other, 5)], 4), found = taggedApart(earlier!, later!); return found && [found.from, found.to]; };
+  assert.deepEqual([shares(Array(5).fill('none'), some), shares(some, some), shares(Array(4).fill('none'), some)], [[{ tagged: 0, of: 5 }, { tagged: 2, of: 5 }], null, null]);
+  // A change has a direction and a figure without a sign, and one too small to show has none.
+  assert.deepEqual([turned({ by: 50, percent: 50 }, 'tokens'), turned({ by: -2.6, percent: -40 }, 'percent'), turned({ by: 0.01, percent: 1 }, 'percent'), turned({ by: 0, percent: 0 }, 'tokens'), turned(null, 'tokens')],
+    [{ way: 1, text: '50%' }, { way: -1, text: '2.6 pts' }, { way: 0, text: 'same' }, { way: 0, text: 'same' }, null]);
   // Nothing to compare is no difference at all.
   assert.equal(difference(output, { name: 'empty', sessions: [] }, levels[0]!), null);
 });
@@ -417,7 +429,7 @@ const findings = () => ({
   question: 'Does the context fill up <sooner>?', answer: 'Yes. Compactions happen at about 4,000 tokens, where it was 3,000.',
   findings: [
     { claim: 'Compactions come later', basis: 'inferred', text: 'Counted with `compare`.', compare: { earlier: '2026-11-02', recent: '2026-11-03', scope: 'main',
-      measures: ['Context when compacted', 'context tokens', 'failed tool calls'], chart: 'context tokens before an automatic compaction' } },
+      measures: ['Context tokens when compacted', 'context tokens', 'failed tool calls'], chart: 'context tokens before an automatic compaction' } },
     { claim: 'The setup grew', basis: 'recorded', changes: { since: '2026-11-03' } },
     { claim: 'Requests by day', basis: 'recorded', sql: 'SELECT day AS "Day", count(*) AS "Requests" FROM requests GROUP BY 1' },
   ] as Record<string, any>[],

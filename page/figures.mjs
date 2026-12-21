@@ -23,31 +23,33 @@ const context = (r, index) => (r.input[index] === null || r.read[index] === null
 const each = name => ({ rows, r }) => middle(rows.map(index => r[name][index]));
 const begun = name => ({ start }) => start?.[name] ?? null;
 
-// Every measure of a session, in the groups a complaint falls into. `compare` is the command's name for it.
+// Every measure of a session, in the groups a complaint falls into. `compare` is the command's name for it, `about` says
+// what is counted, and `axis` is written along a scale where the name alone does not give the unit.
 export const measures = [
-  { key: 'output', group: 'Work', compare: 'output tokens', unit: 'tokens', value: each('output') },
-  { key: 'reasoning', group: 'Work', compare: 'reasoning tokens', unit: 'tokens', value: each('reasoning') },
-  { key: 'calls', group: 'Work', compare: 'tool calls', unit: 'calls', mean: true, value: ({ rows, r }) => sum(rows.map(index => r.calls[index])) / rows.length },
-  { key: 'seconds', group: 'Speed', compare: 'response seconds', unit: 'seconds', value: each('seconds') },
-  { key: 'speed', group: 'Speed', compare: 'output tokens per second', unit: 'tokens', value: ({ rows, r }) => {
+  { key: 'output', group: 'Work', compare: 'output tokens', unit: 'tokens', about: 'Tokens in one response, including reasoning', value: each('output') },
+  { key: 'reasoning', group: 'Work', compare: 'reasoning tokens', unit: 'tokens', about: 'Tokens Claude used for thinking in one response', value: each('reasoning') },
+  { key: 'calls', group: 'Work', compare: 'tool calls', unit: 'calls', mean: true, about: 'Tool calls Claude made in one response, on average', value: ({ rows, r }) => sum(rows.map(index => r.calls[index])) / rows.length },
+  { key: 'seconds', group: 'Speed', compare: 'response seconds', unit: 'seconds', axis: 'Response time in seconds', about: 'Time from the request to the end of the response', value: each('seconds') },
+  { key: 'speed', group: 'Speed', compare: 'output tokens per second', unit: 'tokens', about: 'Output tokens divided by response time', value: ({ rows, r }) => {
     const timed = rows.filter(index => r.seconds[index] > 0 && r.output[index] !== null), seconds = sum(timed.map(index => r.seconds[index]));
     return seconds ? sum(timed.map(index => r.output[index])) / seconds : null;
   } },
-  { key: 'context', group: 'Context', compare: 'context tokens', unit: 'tokens', value: ({ rows, r }) => middle(rows.map(index => context(r, index))) },
-  { key: 'first', group: 'Context', compare: 'context tokens of the first request', unit: 'tokens', value: begun('context') },
-  { key: 'compacted', group: 'Context', compare: 'context tokens before an automatic compaction', unit: 'tokens', value: ({ compactions }) => middle(compactions.map(item => item.before)) },
-  { key: 'cached', group: 'Cache and errors', compare: 'context read from cache', unit: 'percent', value: ({ rows, r }) => {
+  { key: 'context', group: 'Context', compare: 'context tokens', unit: 'tokens', about: 'Everything sent with one request: system prompt, tools, files and the conversation so far', value: ({ rows, r }) => middle(rows.map(index => context(r, index))) },
+  { key: 'first', group: 'Context', compare: 'context tokens of the first request', unit: 'tokens', about: 'Everything sent with the first request of a session', value: begun('context') },
+  { key: 'compacted', group: 'Context', compare: 'context tokens before an automatic compaction', unit: 'tokens', about: 'Size of the context when Claude Code replaced the conversation with a summary', value: ({ compactions }) => middle(compactions.map(item => item.before)) },
+  { key: 'cached', group: 'Cache and errors', compare: 'context read from cache', unit: 'percent', axis: 'Context read from cache, in %', about: 'Share of the context that came from the cache', value: ({ rows, r }) => {
     const whole = rows.filter(index => context(r, index) !== null), all = sum(whole.map(index => context(r, index)));
     return all ? 100 * sum(whole.map(index => r.read[index])) / all : null;
   } },
-  { key: 'failed', group: 'Cache and errors', compare: 'failed tool calls', unit: 'percent', value: ({ rows, r }) => {
+  { key: 'failed', group: 'Cache and errors', compare: 'failed tool calls', unit: 'percent', axis: 'Failed tool calls, in % of all tool calls', about: 'Share of the tool calls that returned an error', value: ({ rows, r }) => {
     const resolved = sum(rows.map(index => r.resolved[index]));
     return resolved ? 100 * sum(rows.map(index => r.failed[index])) / resolved : null;
   } },
-  ...[['system', 'system prompt characters'], ['tools', 'tool definition characters'], ['instructions', 'instruction file characters'], ['skills', 'skill list characters'],
-    ['servers', 'mcp server instruction characters'], ['deferred', 'deferred tool list characters']]
-    .map(([key, compare]) => ({ key, group: 'Sent at the start of a session', compare, unit: 'characters', start: true, value: begun(key) })),
-].map(item => ({ ...item, name: titles[item.compare] }));
+  ...[['system', 'system prompt characters', 'the system prompt'], ['tools', 'tool definition characters', 'the tool definitions'],
+    ['instructions', 'instruction file characters', 'CLAUDE.md and the other instruction files'], ['skills', 'skill list characters', 'the list of skills'],
+    ['servers', 'mcp server instruction characters', 'the instructions from MCP servers'], ['deferred', 'deferred tool list characters', 'the list of tools that Claude Code loads when Claude needs them']]
+    .map(([key, compare, what]) => ({ key, group: 'Sent at the start of a session', compare, unit: 'characters', start: true, axis: `${titles[compare]}, in characters`, about: `Length of ${what} at the start of a session`, value: begun(key) })),
+].map(item => ({ ...item, name: titles[item.compare], axis: item.axis ?? titles[item.compare] }));
 
 // A folder stands for itself and everything beneath it.
 export function within(data, folder) {
@@ -99,8 +101,8 @@ export function byLevel(sessions) {
   return inOrder(found.keys()).map(name => ({ name, sessions: found.get(name) }));
 }
 
-// Markers come and go with the days, and so does everything else. The sessions without one are therefore split where
-// the marked stretches begin and end, so that a marker stands beside the unmarked sessions of its own days.
+// Experiment IDs come and go with the days, and so does everything else. The sessions without one are therefore split
+// where the stretches with one begin and end, so that an ID stands beside the sessions without one on its own days.
 export function byExperiment(sessions, from, to) {
   const spans = [...Map.groupBy(sessions.filter(item => item.experiment !== null && item.experiment !== 'none'), item => item.experiment)]
     .map(([name, marked]) => ({ name, sessions: marked, from: Math.min(...marked.map(item => item.day)), to: Math.max(...marked.map(item => item.day)) }))
@@ -154,7 +156,14 @@ export function startsApart(groups, named) {
   return found;
 }
 
-// The difference to name first: of the marked groups against theirs, of the periods, or of two levels.
+// Two groups in which experiment IDs are not equally common: how many sessions of each have one. A difference between
+// the groups can then come from the experiment.
+export function taggedApart(before, after) {
+  const [from, to] = [before, after].map(group => { const recorded = group.sessions.filter(session => session.experiment !== null); return { tagged: recorded.filter(session => session.experiment !== 'none').length, of: recorded.length }; });
+  return from.of >= few && to.of >= few && Math.abs(from.tagged / from.of - to.tagged / to.of) >= 0.25 ? { before, after, from, to } : null;
+}
+
+// The difference to name first: of the groups with an experiment ID against theirs, of the periods, or of two levels.
 export function strongest(item, groups) {
   const pairs = groups.some(group => group.against) ? groups.filter(group => group.against).map(group => [group.against, group])
     : groups.some(group => group.marker) ? [] : groups.flatMap((group, at) => groups.slice(at + 1).map(other => [group, other]));

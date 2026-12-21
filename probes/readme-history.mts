@@ -58,7 +58,7 @@ function shapeOn(at: number) {
   return {
     version, hash: `${versions.indexOf(version)}${Number(served)}`.padEnd(16, 'c'),
     shape: {
-      system: [{ type: 'text', text: system.map(([heading, size]) => `${heading}\n${filler(heading, size)}`).join('\n') }],
+      system: [{ type: 'text', text: system.map(([heading, size]) => `${heading}\n${filler('Text', size)}`).join('\n') }],
       tools: [tool('Bash', version.bash), tool('Read', version.read), ...['Edit', 'Write', 'Grep', 'Glob'].map(name => tool(name, 3200)), tool('Agent', 8800), tool('WebSearch', 2900), tool('WebFetch', 2700),
         ...browser.map(name => tool(`mcp__browser__${name}`, 1700)), ...(served ? ticket.map(name => tool(`mcp__tickets__${name}`, 2350)) : [])],
     },
