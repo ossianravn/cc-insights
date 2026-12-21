@@ -9,12 +9,20 @@ import { pathToFileURL } from 'node:url';
 const [history, out, owner] = process.argv.slice(2).map(path => resolve(path));
 if (!owner) throw new Error('Give the history folder, the folder for the pictures and the folder of a project that has Playwright.');
 const { chromium } = createRequire(join(owner, 'package.json'))('playwright');
-const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
+// Grey edges on the letters: coloured ones fit only the screen they were made for, and make the files a quarter larger.
+const browser = await chromium.launch({ args: ['--disable-lcd-text'], ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {}) });
 mkdirSync(out, { recursive: true });
 
 const opus = 'model=claude-opus-5-5&level=xhigh', view = file => pathToFileURL(join(history, file)).href;
-// Each picture runs from the top of one element to the foot of another, at the width a README shows it.
+// Each picture runs from the top of one element to the foot of another, at the width a README shows it. `numbers` puts
+// 1, 2, 3 beside parts of the page, in the order of the list under the picture: after the element's text, or before it.
 const pictures = {
+  result: { url: `${view('page.html')}#by=periods&split=since-45&measure=output&${opus}`, width: 1000, ready: '#facts dt', from: '.page-header', to: '[aria-label=Comparison]', foot: 14 },
+  guide: {
+    url: `${view('page.html')}#by=levels&measure=output&model=claude-opus-5-5`, width: 920, ready: '#facts dt', from: '.page-header', to: '[aria-label=Comparison]', foot: 14,
+    numbers: [['fieldset[aria-labelledby=by-name]', 'after'], ['#range', 'before'], ['#verdict', 'after'], ['#legend .chips > :last-child', 'after'], ['#compare-head .key', 'after'], ['#compare-head .column', 'before']],
+  },
+  measures: { url: `${view('page.html')}#by=periods&split=since-45&measure=output&${opus}`, width: 920, ready: '#facts dt', from: '#table-section', to: '.measures tbody:nth-of-type(4)', head: 14, foot: 14 },
   compare: { url: `${view('page.html')}#by=periods&split=since-45&measure=output&${opus}`, width: 920, ready: '#facts dt', from: '.page-header', to: '#when-section', foot: 14 },
   changes: { url: `${view('page.html')}#by=periods&split=since-20&measure=output&${opus}`, width: 920, ready: '#facts dt', from: 'section:has(#changes)', to: 'section:has(#changes)', head: 14, foot: 14, open: 'tickets' },
   report: { url: view('report.html'), width: 920, ready: 'h1', from: 'header', to: '.chart' },
@@ -40,6 +48,16 @@ await Promise.all(Object.entries(pictures).flatMap(([name, picture]) => ['light'
     await page.mouse.move(0, 0);
   }
   await page.waitForFunction(() => document.getAnimations().every(item => item.playState !== 'running'));
+  await page.evaluate(numbers => {
+    for (const [index, [selector, side]] of numbers.entries()) {
+      const part = document.querySelector(selector), text = document.createRange(), size = 24, label = document.createElement('b');
+      text.selectNodeContents(part);
+      const box = (part.matches('select') ? part : text).getBoundingClientRect();
+      label.textContent = index + 1;
+      label.style.cssText = `position:absolute;z-index:9;left:${(side === 'after' ? box.right + 10 : box.left - size - 10) + scrollX}px;top:${(box.top + box.bottom - size) / 2 + scrollY}px;width:${size}px;border-radius:50%;background:var(--foreground);color:var(--card);font:600 14px/${size}px system-ui;text-align:center`;
+      document.body.append(label);
+    }
+  }, picture.numbers ?? []);
   // Less room where another card stands close.
   const { head = 28, foot: below = 28 } = picture;
   const [top, foot] = await page.evaluate(([from, to]) => [document.querySelector(from).getBoundingClientRect().top + scrollY, document.querySelector(to).getBoundingClientRect().bottom + scrollY], [picture.from, picture.to]);
