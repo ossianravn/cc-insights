@@ -42,8 +42,6 @@ claude plugin validate .
 | `probes` | The scripts that make the pictures |
 | `tests` | The tests |
 
-The [design notes](../.dev-docs/cc-insights-agent-plugin-format.md) describe the decisions and the measurements behind the plugin.
-
 ## Test the package
 
 1. Build the package:
