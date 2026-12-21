@@ -14,6 +14,10 @@ To update the plugin:
 
 Your history stays in the database.
 
+## Version 0.16.1
+
+No action is needed. This version removes a vertical scrollbar from the table **All measures** on the Compare sessions page.
+
 ## Version 0.16.0
 
 No action is needed. The Compare sessions page has a new layout:

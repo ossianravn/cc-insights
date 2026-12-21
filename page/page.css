@@ -146,7 +146,7 @@ svg .ink { fill: var(--foreground); font-weight: 500; }
 .turn:not(.clear) i { opacity: 0.6; }
 
 /* All measures */
-.scroll { overflow-x: auto; }
+.scroll { overflow-x: auto; overflow-y: hidden; }
 table { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
 .measures { table-layout: fixed; }
 th, td { padding: 0.4375rem 0 0.4375rem 1rem; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; vertical-align: baseline; }
@@ -170,8 +170,11 @@ th:has(> .pick) { padding-top: 0; padding-bottom: 0; }
 .w-both { width: 8rem; }
 .w-only { width: 6.25rem; }
 td.bars, th.bars { padding-left: 2.5rem; }
+/* The line at 0 is as high as the row and its rule. In the last row it ends inside the table, which would scroll otherwise. */
+td.bars:has(.bar) { position: relative; }
+td.bars:has(.bar)::before { content: ""; position: absolute; left: calc(50% + 1.25rem); top: 0; bottom: -1px; width: 1px; background: var(--input); }
+.measures tbody:last-child tr:last-child td.bars::before { bottom: 0; }
 .bar { position: relative; height: 0.625rem; }
-.bar::before { content: ""; position: absolute; left: 50%; top: -0.875rem; bottom: -0.875rem; width: 1px; background: var(--input); }
 .bar i { position: absolute; top: 0; bottom: 0; min-width: 2px; opacity: 0.35; }
 .bar .higher { left: calc(50% + 1px); border-radius: 0 4px 4px 0; background: var(--higher); }
 .bar .lower { right: 50%; border-radius: 4px 0 0 4px; background: var(--lower); }

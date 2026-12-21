@@ -61,7 +61,7 @@ td, th { padding: 0.5rem 0 0.5rem 2rem; border-bottom: 1px solid var(--border); 
 td:first-child, th:first-child { padding-left: 0; }
 th { color: var(--muted-foreground); font-size: var(--text-meta); font-weight: 500; white-space: nowrap; }
 .number { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.scroll { overflow-x: auto; }
+.scroll { overflow-x: auto; overflow-y: hidden; }
 .day { white-space: nowrap; }
 .name { font-weight: 500; overflow-wrap: anywhere; }
 .what { font-variant-numeric: tabular-nums; }
