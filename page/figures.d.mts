@@ -14,4 +14,5 @@ export function byExperiment(sessions: readonly Session[], from: number, to: num
 export function difference(item: { key: string; unit: string }, before: Group, after: Group): Difference | null;
 export function startsApart(groups: readonly Group[], named?: { before: Group; after: Group } | null): { before: Group; after: Group; from: number; to: number }[];
 export function taggedApart(before: Group, after: Group): { before: Group; after: Group; from: { tagged: number; of: number }; to: { tagged: number; of: number } } | null;
+export function updatesApart(groups: readonly Group[], named?: { before: Group; after: Group } | null): { before: Group; after: Group; version: string; newest: boolean; from: { since: number; of: number }; to: { since: number; of: number } }[];
 export function strongest(item: { key: string; unit: string }, groups: readonly Group[]): (Difference & { before: Group; after: Group }) | null;

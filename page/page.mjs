@@ -1,4 +1,4 @@
-import { byExperiment, byLevel, byPeriod, difference, few, inOrder, least, measures, middle, sessionsOf, startsApart, strongest, taggedApart } from './figures.mjs';
+import { byExperiment, byLevel, byPeriod, difference, few, inOrder, least, measures, middle, sessionsOf, startsApart, strongest, taggedApart, updatesApart } from './figures.mjs';
 import { count, dayName, daysName, figure, modelName, plural, turned } from './words.mjs';
 
 // Draws the overview page from the data inside it. Names come from logs: they reach the page as text, never as markup.
@@ -158,15 +158,17 @@ function verdict(item) {
   return kind === 'levels' ? `${higher(item, pair)} at ${pair.after.title} than at ${pair.before.title}` : `${higher(item, pair)} with experiment ${pair.after.title} than without one ${besideDays[pair.after.where]}`;
 }
 
-// How else the groups differ, in whole sentences: the context their sessions began with, and how many of them have an
-// experiment ID. The context is left out for the measures that are the start itself.
+// How else the groups differ, in whole sentences: the version of Claude Code and the context their sessions began
+// with, and how many of them have an experiment ID. Periods follow each other, so their versions always differ: the
+// chart by date names them. The context is left out for the measures that are the start itself.
 function alsoDiffers(item) {
   const { kind, groups } = state, pair = strongest(item, groups);
   if (!pair?.enough) return [];
   const place = (one, found) => (kind === 'experiments' && one === found.before ? `without an experiment ID ${besideDays[found.after.where]}` : one.phrase);
   const starts = item.start || item.key === 'first' ? [] : startsApart(groups, pair).map(found => `Sessions started with ${figure(found.to, 'tokens', true)} tokens of context ${place(found.after, found)}, and ${figure(found.from, 'tokens', true)} ${place(found.before, found)}.`);
-  const tagged = kind === 'experiments' ? null : taggedApart(pair.before, pair.after);
-  return [...starts, ...(tagged ? [`${count(tagged.to.tagged)} of ${count(tagged.to.of)} sessions ${tagged.after.phrase} have an experiment ID, and ${count(tagged.from.tagged)} of ${count(tagged.from.of)} ${tagged.before.phrase}.`] : [])];
+  const tagged = kind === 'experiments' ? null : taggedApart(pair.before, pair.after), updates = kind === 'periods' ? [] : updatesApart(groups, pair);
+  const shares = (found, part, what) => `${count(found.to[part])} of ${count(found.to.of)} sessions ${place(found.after, found)} ${what}, and ${count(found.from[part])} of ${count(found.from.of)} ${place(found.before, found)}.`;
+  return [...updates.map(found => shares(found, 'since', `started in Claude Code ${found.version}${found.newest ? '' : ' or later'}`)), ...starts, ...(tagged ? [shares(tagged, 'tagged', 'have an experiment ID')] : [])];
 }
 
 // A round number at or above the largest value, and the steps of a scale up to it.

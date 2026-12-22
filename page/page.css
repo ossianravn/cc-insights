@@ -82,6 +82,7 @@ button { font: inherit; color: inherit; }
 .caution svg { width: 1rem; height: 1rem; margin-top: 0.1875rem; fill: none; stroke: var(--warning); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .caution strong { font-weight: 500; }
 .caution ul { grid-column: 2; list-style: none; }
+.caution li + li { margin-top: 0.25rem; }
 .legend, .row, .scale, .compare-head { display: grid; grid-template-columns: var(--name) minmax(0, 1fr) var(--median) var(--sessions); }
 .legend { align-items: center; margin-top: 1.25rem; }
 .legend > span:first-child, .column, #of { font-size: var(--text-meta); font-weight: 500; }

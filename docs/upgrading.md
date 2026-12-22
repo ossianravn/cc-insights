@@ -14,6 +14,10 @@ To update the plugin:
 
 Your history stays in the database.
 
+## Version 0.16.2
+
+No action is needed. On the Compare sessions page, the yellow box now also shows when the groups started in different versions of Claude Code. This is for thinking levels and experiments. [Compare groups of sessions](page-and-reports.md#compare-groups-of-sessions) explains the box.
+
 ## Version 0.16.1
 
 No action is needed. This version removes a vertical scrollbar from the table **All measures** on the Compare sessions page.

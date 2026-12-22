@@ -377,7 +377,7 @@ test('the overview page carries numbers without ids or wording, and its figures 
 });
 
 test('the page sets an experiment ID beside the sessions without one on its own days, and names a difference only when the sessions lie apart', async () => {
-  const { byExperiment, byLevel, byPeriod, difference, measures, startsApart, strongest, taggedApart } = await import('../page/figures.mjs');
+  const { byExperiment, byLevel, byPeriod, difference, measures, startsApart, strongest, taggedApart, updatesApart } = await import('../page/figures.mjs');
   const { turned } = await import('../page/words.mjs');
   const output = measures.find(item => item.key === 'output')!;
   const session = (day: number, value: number | null, experiment: string | null = 'none', level = 'high') =>
@@ -414,6 +414,17 @@ test('the page sets an experiment ID beside the sessions without one on its own 
   const tagged = (ids: (string | null)[], day: number) => ids.map(id => session(day, 100, id)), some = ['a', 'a', 'none', 'none', 'none', null];
   const shares = (one: (string | null)[], other: (string | null)[]) => { const [earlier, later] = byPeriod([...tagged(one, 1), ...tagged(other, 5)], 4), found = taggedApart(earlier!, later!); return found && [found.from, found.to]; };
   assert.deepEqual([shares(Array(5).fill('none'), some), shares(some, some), shares(Array(4).fill('none'), some)], [[{ tagged: 0, of: 5 }, { tagged: 2, of: 5 }], null, null]);
+  // An update inside the days of an experiment is named when it parts the sessions with the ID from those without, and
+  // versions are read as numbers. One version on all days, or an even spread, parts nothing.
+  const on = (versions: (string | null)[], experiment: string) => versions.map((version, at) => ({ ...session(at % 5, 100, experiment), version }));
+  const parted = (withId: (string | null)[], without: (string | null)[]) => updatesApart(byExperiment([...on(withId, 'a'), ...on(without, 'none')], 0, 5)).map(found => [found.version, found.newest, found.to, found.from]);
+  const [old, next, later] = ['9.9.0', '9.10.0', '9.11.0'] as const;
+  assert.deepEqual(parted([old, old, old, old, next, null], [old, next, next, next, next]), [['9.10.0', true, { since: 1, of: 5 }, { since: 4, of: 5 }]]);
+  assert.deepEqual(parted([next, next, next, later, later], [old, old, old, old, old, old]), [['9.10.0', false, { since: 5, of: 5 }, { since: 0, of: 6 }]]);
+  assert.deepEqual([parted(Array(5).fill(old), Array(6).fill(old)), parted([old, old, old, next, next], [old, old, next, next, next]), parted([next, next, next, next, null], Array(5).fill(old))], [[], [], []]);
+  // Every ID is held against its own days, the one the answer is about first.
+  const two = byExperiment([...on(Array(5).fill(next), 'a'), ...on(Array(5).fill(later), 'b'), ...on(Array(5).fill(old), 'none')], 0, 5), b = two.find(group => group.name === 'b')!;
+  assert.deepEqual(updatesApart(two, { before: b.against!, after: b }).map(found => found.after.name), ['b', 'a']);
   // A change has a direction and a figure without a sign, and one too small to show has none.
   assert.deepEqual([turned({ by: 50, percent: 50 }, 'tokens'), turned({ by: -2.6, percent: -40 }, 'percent'), turned({ by: 0.01, percent: 1 }, 'percent'), turned({ by: 0, percent: 0 }, 'tokens'), turned(null, 'tokens')],
     [{ way: 1, text: '50%' }, { way: -1, text: '2.6 pts' }, { way: 0, text: 'same' }, { way: 0, text: 'same' }, null]);

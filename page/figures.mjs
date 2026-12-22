@@ -137,24 +137,44 @@ export function difference(item, before, after) {
   return { by, percent, apart, enough, clear: enough && large && Math.abs(apart) >= 2.6 && Math.sign(apart) === Math.sign(by) };
 }
 
-// Groups whose typical sessions started differently, by the context of their first request: what was loaded before the
-// work began. A difference between them can then come from the setup. This is looser than a clear difference on
-// purpose: in a small group that mixes two kinds of session the middle one moves before the sessions lie apart.
-// Levels are read against the one with most sessions. `named` is the pair the answer is about, and comes first.
-export function startsApart(groups, named) {
+// The pairs of groups that differ in something else than what sets them apart, as `differs` finds it. Levels are read
+// against the one with most sessions. `named` is the pair the answer is about, and comes first.
+function apart(groups, named, differs) {
   const most = groups.toSorted((a, b) => b.sessions.length - a.sessions.length)[0];
   const pairs = groups.some(group => group.against) ? groups.filter(group => group.against).map(group => [group.against, group])
     : groups.some(group => group.marker) ? [] : groups.filter(group => group !== most).map(group => [most, group]);
   const found = [];
   for (const [before, after] of [...(named ? [[named.before, named.after]] : []), ...pairs]) {
     if (found.some(pair => pair.after === after || pair.before === after)) continue;
-    const [a, b] = [before, after].map(group => known(group.sessions.map(session => session.values.first)));
-    if ([[before, a], [after, b]].some(([group, values]) => group.sessions.length < few || 2 * values.length < group.sessions.length)) continue;
-    const from = middle(a), to = middle(b);
-    if (Math.max(from, to) >= 1.25 * Math.min(from, to)) found.push({ before, after, from, to });
+    const difference = differs(before, after);
+    if (difference) found.push({ before, after, ...difference });
   }
   return found;
 }
+
+// Groups whose typical sessions started differently, by the context of their first request: what was loaded before the
+// work began. A difference between them can then come from the setup. This is looser than a clear difference on
+// purpose: in a small group that mixes two kinds of session the middle one moves before the sessions lie apart.
+export const startsApart = (groups, named) => apart(groups, named, (before, after) => {
+  const [a, b] = [before, after].map(group => known(group.sessions.map(session => session.values.first)));
+  if ([[before, a], [after, b]].some(([group, values]) => group.sessions.length < few || 2 * values.length < group.sessions.length)) return null;
+  const from = middle(a), to = middle(b);
+  return Math.max(from, to) >= 1.25 * Math.min(from, to) ? { from, to } : null;
+});
+
+// Groups spread unevenly over the versions of Claude Code: the version that parts them most, and how many sessions of each
+// began with it or a later one. A difference between them can then come from an update. The version is the one with the
+// largest gap of all, and small groups lie some way apart at one version or another by chance alone, so the gap has to be
+// wider than for experiment IDs.
+const older = (a, b) => a.localeCompare(b, 'en', { numeric: true });
+export const updatesApart = (groups, named) => apart(groups, named, (before, after) => {
+  const [a, b] = [before, after].map(group => known(group.sessions.map(session => session.version)));
+  if (a.length < few || b.length < few) return null;
+  const versions = [...new Set([...a, ...b])].sort(older), since = (all, version) => ({ since: all.filter(one => older(one, version) >= 0).length, of: all.length });
+  const gap = ({ from, to }) => Math.abs(from.since / from.of - to.since / to.of);
+  const widest = versions.map(version => ({ version, newest: version === versions.at(-1), from: since(a, version), to: since(b, version) })).sort((x, y) => gap(y) - gap(x))[0];
+  return gap(widest) >= 0.4 ? widest : null;
+});
 
 // Two groups in which experiment IDs are not equally common: how many sessions of each have one. A difference between
 // the groups can then come from the experiment.

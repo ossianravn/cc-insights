@@ -117,7 +117,7 @@ The first row and the last row show the sessions before and after these days. Th
 
 ### Other differences between the groups
 
-The page also compares how much context the sessions started with, and how many sessions have an experiment ID. If the groups are different there, a yellow box shows it:
+The page also compares how much context the sessions started with, and how many sessions have an experiment ID. For thinking levels and experiments, it also compares the Claude Code versions. If the groups are different there, a yellow box shows it:
 
 ![A comparison of the days before and after version 9.4.0 in one project. Reasoning tokens per request are 73% higher since 9.4.0. A yellow box says that the groups also differ in other ways: 0 of 7 sessions since 9.4.0 have an experiment ID, and 5 of 16 before 9.4.0.](docs/images/differences.webp)
 

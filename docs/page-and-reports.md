@@ -44,6 +44,7 @@ The text beside the measure shows the result:
 
 A yellow box shows other differences between the groups that can affect the result:
 
+- **Claude Code version.** The share of sessions that started in a certain version or a later one is at least 40 points higher in one group. The box shows this for thinking levels and experiments. An example is "2 of 12 sessions with 5be1c0 started in Claude Code 9.4.0, and 9 of 12 without an experiment ID on the same days". For periods, **Sessions by date** shows the updates.
 - **Context at the start.** The sessions of one group began with at least 25% more context. The cause can be your setup, such as a new MCP server, or another type of work.
 - **Experiment IDs.** The share of sessions with an experiment ID is at least 25 points higher in one group.
 
