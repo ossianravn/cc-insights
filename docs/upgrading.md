@@ -14,6 +14,10 @@ To update the plugin:
 
 Your history stays in the database.
 
+## Version 0.16.3
+
+No action is needed. The Compare sessions page explains each measure more clearly. For example, the text below **Reasoning tokens per request** now says that the value of a session is a median. The figures are the same.
+
 ## Version 0.16.2
 
 No action is needed. On the Compare sessions page, the yellow box now also shows when the groups started in different versions of Claude Code. This is for thinking levels and experiments. [Compare groups of sessions](page-and-reports.md#compare-groups-of-sessions) explains the box.

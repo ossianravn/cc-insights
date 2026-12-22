@@ -73,16 +73,18 @@ Below the charts are these sections:
 
 ## Measures
 
-| Measure | Meaning |
+Each session has one value for each measure. For reasoning tokens, this value is the median of all requests in the session. In half of the requests Claude used more tokens for thinking, and in half it used fewer.
+
+| Measure | Value of a session |
 | --- | --- |
-| Output tokens per request | Tokens in a response, including reasoning |
-| Reasoning tokens per request | Tokens that Claude used for thinking |
-| Tool calls per request | Number of tool calls in a response |
-| Response time | Seconds from the request to the end of the response |
-| Output tokens per second | Output tokens divided by response time |
-| Context tokens per request | All tokens that were sent with a request |
-| Context tokens at session start | All tokens that were sent with the first request of a session |
-| Context tokens when compacted | Context size when Claude Code automatically replaced the conversation with a summary |
+| Output tokens per request | Median number of tokens that Claude generated per request, including reasoning |
+| Reasoning tokens per request | Median number of tokens that Claude used for thinking per request |
+| Tool calls per request | Average number of tool calls per request |
+| Response time | Median time from a request to the end of its response, in seconds |
+| Output tokens per second | All output tokens divided by the total response time |
+| Context tokens per request | Median number of tokens that were sent per request: system prompt, tools, files and the conversation so far |
+| Context tokens at session start | Number of tokens that were sent with the first request |
+| Context tokens when compacted | Median size of the context when Claude Code automatically replaced the conversation with a summary |
 | Context read from cache | Share of the context that came from the cache |
 | Failed tool calls | Share of the tool calls that returned an error |
 | System prompt, Tool definitions, Instruction files, Skill list, MCP server instructions | Size at the start of the session, in characters |

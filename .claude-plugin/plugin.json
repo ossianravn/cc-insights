@@ -1,6 +1,6 @@
 {
   "name": "cc-insights",
-  "version": "0.16.2",
+  "version": "0.16.3",
   "description": "Shows how your token usage, response times and tool calls change over time. Lists changes to Claude Code and to your setup by date.",
   "author": { "name": "Ossian Ravn" },
   "license": "MIT"

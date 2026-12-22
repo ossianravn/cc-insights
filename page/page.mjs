@@ -554,7 +554,7 @@ function drawFacts() {
   const terms = [
     ['Session', `One conversation in which the main agent made ${least} or more requests. ${plural(sessions.length, 'session')} shown, ${plural(short.length, 'shorter one')} left out.`],
     ['Request', 'One call to the model. A message from you usually starts several.'],
-    ['Median', `The middle value: half of the sessions are higher and half are lower. A session counts once, with ${chosen().mean ? 'the average' : 'the median'} of its requests.`],
+    ['Median', 'The middle value: half of the sessions are higher and half are lower. Each session counts once, however many requests it has.'],
     ['Clear difference', 'Each group has five or more sessions, the medians are at least 10% (or 1 point) apart, and the sessions of the groups overlap little.'],
     ['Experiment ID', `An ID that Claude Code writes in the log of some sessions. The logs do not say what it turns on.${kind === 'experiments' && unrecorded ? ` ${plural(unrecorded, 'session')} without a record left out.` : ''}`],
   ];

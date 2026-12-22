@@ -24,31 +24,31 @@ const each = name => ({ rows, r }) => middle(rows.map(index => r[name][index]));
 const begun = name => ({ start }) => start?.[name] ?? null;
 
 // Every measure of a session, in the groups a complaint falls into. `compare` is the command's name for it, `about` says
-// what is counted, and `axis` is written along a scale where the name alone does not give the unit.
+// what the value of a session is, and `axis` is written along a scale where the name alone does not give the unit.
 export const measures = [
-  { key: 'output', group: 'Work', compare: 'output tokens', unit: 'tokens', about: 'Tokens in one response, including reasoning', value: each('output') },
-  { key: 'reasoning', group: 'Work', compare: 'reasoning tokens', unit: 'tokens', about: 'Tokens Claude used for thinking in one response', value: each('reasoning') },
-  { key: 'calls', group: 'Work', compare: 'tool calls', unit: 'calls', mean: true, about: 'Tool calls Claude made in one response, on average', value: ({ rows, r }) => sum(rows.map(index => r.calls[index])) / rows.length },
-  { key: 'seconds', group: 'Speed', compare: 'response seconds', unit: 'seconds', axis: 'Response time in seconds', about: 'Time from the request to the end of the response', value: each('seconds') },
-  { key: 'speed', group: 'Speed', compare: 'output tokens per second', unit: 'tokens', about: 'Output tokens divided by response time', value: ({ rows, r }) => {
+  { key: 'output', group: 'Work', compare: 'output tokens', unit: 'tokens', about: 'Median number of tokens Claude generated per request in each session, including reasoning', value: each('output') },
+  { key: 'reasoning', group: 'Work', compare: 'reasoning tokens', unit: 'tokens', about: 'Median number of tokens Claude used for thinking per request in each session', value: each('reasoning') },
+  { key: 'calls', group: 'Work', compare: 'tool calls', unit: 'calls', mean: true, about: 'Average number of tool calls per request in each session', value: ({ rows, r }) => sum(rows.map(index => r.calls[index])) / rows.length },
+  { key: 'seconds', group: 'Speed', compare: 'response seconds', unit: 'seconds', axis: 'Response time in seconds', about: 'Median time from a request to the end of its response in each session', value: each('seconds') },
+  { key: 'speed', group: 'Speed', compare: 'output tokens per second', unit: 'tokens', about: 'All output tokens divided by the total response time in each session', value: ({ rows, r }) => {
     const timed = rows.filter(index => r.seconds[index] > 0 && r.output[index] !== null), seconds = sum(timed.map(index => r.seconds[index]));
     return seconds ? sum(timed.map(index => r.output[index])) / seconds : null;
   } },
-  { key: 'context', group: 'Context', compare: 'context tokens', unit: 'tokens', about: 'Everything sent with one request: system prompt, tools, files and the conversation so far', value: ({ rows, r }) => middle(rows.map(index => context(r, index))) },
-  { key: 'first', group: 'Context', compare: 'context tokens of the first request', unit: 'tokens', about: 'Everything sent with the first request of a session', value: begun('context') },
-  { key: 'compacted', group: 'Context', compare: 'context tokens before an automatic compaction', unit: 'tokens', about: 'Size of the context when Claude Code replaced the conversation with a summary', value: ({ compactions }) => middle(compactions.map(item => item.before)) },
-  { key: 'cached', group: 'Cache and errors', compare: 'context read from cache', unit: 'percent', axis: 'Context read from cache, in %', about: 'Share of the context that came from the cache', value: ({ rows, r }) => {
+  { key: 'context', group: 'Context', compare: 'context tokens', unit: 'tokens', about: 'Median number of tokens sent per request in each session: system prompt, tools, files and the conversation so far', value: ({ rows, r }) => middle(rows.map(index => context(r, index))) },
+  { key: 'first', group: 'Context', compare: 'context tokens of the first request', unit: 'tokens', about: 'Number of tokens sent with the first request of each session', value: begun('context') },
+  { key: 'compacted', group: 'Context', compare: 'context tokens before an automatic compaction', unit: 'tokens', about: 'Median size of the context in each session when Claude Code automatically replaced the conversation with a summary', value: ({ compactions }) => middle(compactions.map(item => item.before)) },
+  { key: 'cached', group: 'Cache and errors', compare: 'context read from cache', unit: 'percent', axis: 'Context read from cache, in %', about: 'Share of the context in each session that came from the cache', value: ({ rows, r }) => {
     const whole = rows.filter(index => context(r, index) !== null), all = sum(whole.map(index => context(r, index)));
     return all ? 100 * sum(whole.map(index => r.read[index])) / all : null;
   } },
-  { key: 'failed', group: 'Cache and errors', compare: 'failed tool calls', unit: 'percent', axis: 'Failed tool calls, in % of all tool calls', about: 'Share of the tool calls that returned an error', value: ({ rows, r }) => {
+  { key: 'failed', group: 'Cache and errors', compare: 'failed tool calls', unit: 'percent', axis: 'Failed tool calls, in % of all tool calls', about: 'Share of the tool calls in each session that returned an error', value: ({ rows, r }) => {
     const resolved = sum(rows.map(index => r.resolved[index]));
     return resolved ? 100 * sum(rows.map(index => r.failed[index])) / resolved : null;
   } },
   ...[['system', 'system prompt characters', 'the system prompt'], ['tools', 'tool definition characters', 'the tool definitions'],
     ['instructions', 'instruction file characters', 'CLAUDE.md and the other instruction files'], ['skills', 'skill list characters', 'the list of skills'],
     ['servers', 'mcp server instruction characters', 'the instructions from MCP servers'], ['deferred', 'deferred tool list characters', 'the list of tools that Claude Code loads when Claude needs them']]
-    .map(([key, compare, what]) => ({ key, group: 'Sent at the start of a session', compare, unit: 'characters', start: true, axis: `${titles[compare]}, in characters`, about: `Length of ${what} at the start of a session`, value: begun(key) })),
+    .map(([key, compare, what]) => ({ key, group: 'Sent at the start of a session', compare, unit: 'characters', start: true, axis: `${titles[compare]}, in characters`, about: `Length of ${what} at the start of each session`, value: begun(key) })),
 ].map(item => ({ ...item, name: titles[item.compare], axis: item.axis ?? titles[item.compare] }));
 
 // A folder stands for itself and everything beneath it.
