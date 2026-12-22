@@ -14,23 +14,18 @@ Claude opens the page in your browser. The page is light. To change it to dark, 
 
 The top of the page shows when it was made. To include newer sessions, ask Claude for the page again. If a part of your history is missing, first ask Claude to run `cc-insights scan --all`.
 
-<p>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/compare-dark.webp">
-  <img alt="The Compare sessions page with example data. The period is Since 9.4.0, the model is Opus 5.5 and the thinking level is Xhigh. The measure is Output tokens per request, and the result is 41% higher since 9.4.0. Each mark is one session. Blue diamonds are sessions with the experiment ID 5be1c0." src="images/compare-light.webp">
-</picture>
-</p>
+![The Compare sessions page with example data. The period is Since 9.4.0, the model is Opus 5.5 and the thinking level is Xhigh. The measure is Reasoning tokens per request, and the result is 58% higher since 9.4.0. Each mark is one session. Blue diamonds are sessions with the experiment ID 5be1c0.](images/compare.webp)
 
 ## Compare groups of sessions
 
 1. Select a comparison: **Periods**, **Thinking levels** or **Experiments**.
 2. Select the days, the model, the thinking level and the project.
-3. Select a measure, such as **Output tokens per request**.
+3. Select a measure, such as **Reasoning tokens per request**.
 
 | Comparison | Groups |
 | --- | --- |
 | Periods | Before and since an update of Claude Code, or the last 7, 14 or 30 days and the days before them. Both groups cover the same number of days. |
-| Thinking levels | One group for each level: low, medium, high, xhigh and max |
+| Thinking levels | One group for each level: low, medium, high, xhigh and max. The thinking level is the effort level that you set with `/effort` in Claude Code. |
 | Experiments | One group for each [experiment ID](#experiment-ids), and the sessions without an experiment ID |
 
 To compare the days before and after another date, ask Claude. The command [`cc-insights compare`](command.md#compare-two-periods) accepts all dates.
@@ -39,7 +34,7 @@ The text beside the measure shows the result:
 
 | Text | Meaning |
 | --- | --- |
-| 41% higher since 9.4.0 | The sessions in one group usually have higher values than the sessions in the other group. The medians are at least 10% apart, or 1 point for a percentage. |
+| 58% higher since 9.4.0 | The sessions in one group usually have higher values than the sessions in the other group. The medians are at least 10% apart, or 1 point for a percentage. |
 | no clear difference | The difference is smaller, or it can be a coincidence. |
 | too few sessions to compare | A group has fewer than five sessions. |
 | only one thinking level in use | All sessions have the same thinking level. |
@@ -51,6 +46,8 @@ A yellow box shows other differences between the groups that can affect the resu
 
 - **Context at the start.** The sessions of one group began with at least 25% more context. The cause can be your setup, such as a new MCP server, or another type of work.
 - **Experiment IDs.** The share of sessions with an experiment ID is at least 25 points higher in one group.
+
+![A comparison of the days before and after version 9.4.0 in one project, with example data. Reasoning tokens per request are 73% higher since 9.4.0. The yellow box says that 0 of 7 sessions since 9.4.0 have an experiment ID, and 5 of 16 before 9.4.0.](images/differences.webp)
 
 ## Read the charts
 
@@ -96,22 +93,21 @@ Claude Code gives some sessions an experiment ID, such as `5be1c07a92d4f3e8`. Th
 
 **Experiments** compares the sessions that have an ID with sessions from the same days that have none. If fewer than five sessions on these days have no ID, the page uses sessions from the days before or after.
 
+![The comparison Experiments with example data. Sessions with the experiment ID 5be1c0 have a median of 234 reasoning tokens per request. Sessions without an ID on the same days have a median of 376. The result is 38% lower with the experiment ID.](images/experiments.webp)
+
+The sessions without an ID can be in several rows: the days before the ID, the same days, and the days after it. The result uses the row with the same days.
+
 ## Save a report
 
 Add "and save it as a report" to your question. For example:
 
 ```text
-Does my context fill up faster than two weeks ago? Find out why, and save it as a report.
+Did reasoning change after the last update? Find out what else changed, and save it as a report.
 ```
 
 Claude writes the text, and the plugin adds the figures from your logs. The report opens in your browser. A report calls a session a conversation.
 
-<p>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/report-dark.webp">
-  <img alt="A report with example data. The question is: When did the context at the start of a session increase? The answer is: On 12 November, from about 24,000 to about 40,000 tokens. A chart shows the context of each session." src="images/report-light.webp">
-</picture>
-</p>
+![A report with example data. The question is: Did reasoning change after the last update? The answer is: Yes. The median was 322 reasoning tokens per request before the update to Claude Code 9.4.0 on 4 December, and is 542 since then. A chart shows the median of each day.](images/report.webp)
 
 A report contains:
 

@@ -11,8 +11,9 @@ process.env.TZ = 'UTC';
 const root = resolve(process.argv[2] ?? '');
 if (!process.argv[2] || existsSync(root)) throw new Error('Name a folder that does not exist yet.');
 
-// The same numbers every time: a small generator with a fixed seed.
-let seed = 20261218;
+// The same numbers every time: a small generator with a fixed seed. With this one the page, which counts sessions, and
+// the report, which counts requests, give nearly the same figures for reasoning.
+let seed = 20261276;
 const random = () => {
   seed = (seed + 0x6d2b79f5) | 0;
   let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
@@ -43,7 +44,9 @@ const versions = [
 ];
 // The owner's side: an MCP server from one day, a longer instruction file from another, a plugin's skills from a third.
 const tickets = dayAt(11, 12), rules = dayAt(11, 18), plugin = dayAt(11, 27);
-const marker = { id: '5be1c07a92d4f3e8', from: dayAt(11, 24), to: dayAt(12, 1) };
+// Claude Code's side again: an experiment ID that a third of the sessions have while 9.3.0 is in use. All its days have
+// the same version, so that the sessions with and without it on those days differ in the ID and not in the update.
+const marker = { id: '5be1c07a92d4f3e8', from: dayAt(11, 23), to: dayAt(12, 3) };
 const projects = [['web-shop', 5], ['mobile-app', 4], ['billing-api', 3], ['design-system', 2], ['docs-site', 1]] as const;
 const instructions: Record<string, number> = { 'web-shop': 9400, 'mobile-app': 7200, 'billing-api': 8100, 'design-system': 5600, 'docs-site': 3900 };
 const skills = ['commit', 'release', 'changelog', 'review', 'deploy', 'screenshots', 'translate', 'fixtures', 'migrations'];
@@ -65,14 +68,15 @@ function shapeOn(at: number) {
   };
 }
 
-// How a session goes: its typical answer, by thinking level, and what the newest version and the marker do to it.
-const typical = { medium: 340, high: 470, xhigh: 640 } as const;
+// How a session goes: the reasoning in a typical response, by thinking level, and what the newest version and the marker
+// do to it. The rest of a response is about as long in every session.
+const typical = { medium: 130, high: 230, xhigh: 360 } as const, rest = 340;
 type Level = keyof typeof typical;
 
 const line = (record: object) => `${JSON.stringify(record)}\n`;
 function session(at: number, index: number) {
   const id = `demo-${String(at).padStart(2, '0')}-${index}`, project = weighted(projects), model = weighted([['claude-opus-5-5', 9], ['claude-sonnet-5-5', 1]] as const);
-  const level: Level = weighted([['xhigh', 11], ['high', 7], ['medium', 2.4]] as const), marked = at >= marker.from && at <= marker.to && random() < 0.5;
+  const level: Level = weighted([['xhigh', 11], ['high', 7], ['medium', 2.4]] as const), marked = at >= marker.from && at <= marker.to && random() < 0.35;
   const { version, hash, shape } = shapeOn(at), cwd = `C:/work/${project}`;
   let clock = first + at * day + Math.round(between(7.5, 17.5) * 3_600_000);
   const now = () => new Date(clock).toISOString();
@@ -88,12 +92,12 @@ function session(at: number, index: number) {
 
   // About four characters to a token, which is close enough for an invented history.
   const start = (JSON.stringify(shape).length + rulesSize + listed.length * 430 + (at >= tickets ? 4500 : 1900)) / 4 + between(300, 2400);
-  const rise = (version.name === '9.4.0' ? { medium: 1.04, high: 1.08, xhigh: 1.42 }[level] : 1) * (marked ? 1.12 : 1);
-  const answer = spread(typical[level] * rise * (model === 'claude-sonnet-5-5' ? 0.8 : 1), 0.17), perRequest = spread(marked ? 1.9 : 1.3, 0.14), pace = spread(74, 0.1);
+  const rise = (version.name === '9.4.0' ? 1.4 : 1) * (marked ? 0.62 : 1);
+  const thought = spread(typical[level] * rise * (model === 'claude-sonnet-5-5' ? 0.8 : 1), 0.17), answer = spread(rest, 0.12), perRequest = spread(1.3, 0.14), pace = spread(74, 0.1);
   const requests = random() < 0.12 ? whole(6, 18) : Math.round(Math.min(150, Math.max(22, spread(48, 0.45))));
   let held = 0, context = start;
   for (let number = 0; number < requests; number += 1) {
-    const ref = `${id}-${number}`, ends = number === requests - 1 || random() < 0.11, output = Math.max(24, Math.round(spread(answer, 0.75)));
+    const ref = `${id}-${number}`, ends = number === requests - 1 || random() < 0.11, reasoning = Math.round(spread(thought, 0.7)), output = reasoning + Math.max(24, Math.round(spread(answer, 0.75)));
     const names = ends ? [] : Array.from({ length: Math.max(1, Math.round(spread(perRequest, 0.5))) }, () => weighted([['Read', 8], ['Bash', 7], ['Edit', 6], ['Grep', 3], ['Write', 1],
       ['mcp__browser__screenshot', project === 'design-system' || project === 'web-shop' ? 1 : 0], ['mcp__tickets__read', at >= tickets && project === 'mobile-app' ? 0.8 : 0]] as const));
     // A long pause now and then, after which the cache has run out.
@@ -105,7 +109,7 @@ function session(at: number, index: number) {
     clock += Math.round((1.3 + output / spread(pace, 0.12)) * 1000);
     text += line({ type: 'assistant', ...base, requestRef: `request-${ref}`, requestId: `provider-${ref}`, uuid: `row-${ref}`, isSidechain: false, effort: level, entrypoint: 'cli', cwd, timestamp: now(),
       message: { id: `message-${ref}`, model, stop_reason: ends ? 'end_turn' : 'tool_use', content: names.map((name, call) => ({ type: 'tool_use', id: `call-${ref}-${call}`, name, input: {} })),
-        usage: { input_tokens: input, cache_read_input_tokens: read, cache_creation_input_tokens: write, output_tokens: output, output_tokens_details: { thinking_tokens: Math.round(output * between(0.15, 0.5)) } } } });
+        usage: { input_tokens: input, cache_read_input_tokens: read, cache_creation_input_tokens: write, output_tokens: output, output_tokens_details: { thinking_tokens: reasoning } } } });
     if (names.length) {
       clock += Math.round(between(0.3, 6) * 1000);
       text += line({ type: 'user', sessionId: id, isSidechain: false, timestamp: now(), message: { content: names.map((_, call) => ({ type: 'tool_result', tool_use_id: `call-${ref}-${call}`, is_error: random() < 0.021 })) } });
@@ -125,7 +129,7 @@ function session(at: number, index: number) {
 let sessions = 0;
 for (let at = 0; at < days; at += 1) {
   const weekend = [0, 6].includes(new Date(first + at * day).getUTCDay());
-  for (let index = 0, count = weekend ? whole(0, 1) : whole(3, 6); index < count; index += 1) {
+  for (let index = 0, count = weekend ? whole(0, 1) : whole(4, 7); index < count; index += 1) {
     const { id, project, text } = session(at, index), folder = join(root, 'claude', 'projects', project);
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, `${id}.jsonl`), text);

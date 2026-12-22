@@ -1,38 +1,43 @@
 {
-  "question": "When did the context at the start of a session increase?",
-  "answer": "On 12 November, from about 24,000 to about 40,000 tokens. On that day, an MCP server named “tickets” was added. Claude Code sends its 24 tool definitions in every session. One project, “mobile-app”, uses the server.",
+  "question": "Did reasoning change after the last update?",
+  "answer": "Yes. The median was 322 reasoning tokens per request before the update to Claude Code 9.4.0 on 4 December, and is 542 since then. Some sessions before the update have an experiment ID. Without these sessions, the median before the update was 353. The update also made the section “Doing tasks” of the system prompt 1,700 characters longer.",
   "findings": [
     {
-      "claim": "Sessions start with 65% more context since 12 November",
+      "claim": "Reasoning tokens per request are 68% higher since 9.4.0",
       "basis": "recorded",
       "compare": {
-        "earlier": "2026-10-29..2026-11-11",
-        "recent": "2026-11-12..2026-11-25",
+        "earlier": "2026-11-19..2026-12-03",
+        "recent": "2026-12-04..2026-12-18",
+        "model": "claude-opus-5-5",
+        "effort": "xhigh",
         "scope": "main",
-        "measures": ["context tokens of the first request", "tool definition characters", "instruction file characters", "system prompt characters"],
-        "chart": "context tokens of the first request"
+        "measures": ["reasoning tokens", "output tokens", "response seconds"],
+        "chart": "reasoning tokens"
       }
     },
     {
-      "claim": "The MCP server “tickets” was added on 12 November, with 24 tools",
-      "basis": "recorded",
-      "changes": { "since": "2026-11-12", "until": "2026-11-12" }
-    },
-    {
-      "claim": "The context stayed the same after the update to 9.2.0",
+      "claim": "Without the sessions that have an experiment ID, they are 53% higher",
       "basis": "recorded",
       "compare": {
-        "earlier": "2026-11-02..2026-11-08",
-        "recent": "2026-11-09..2026-11-11",
+        "earlier": "2026-11-19..2026-12-03",
+        "recent": "2026-12-04..2026-12-18",
+        "model": "claude-opus-5-5",
+        "effort": "xhigh",
         "scope": "main",
-        "measures": ["context tokens of the first request", "system prompt characters", "tool definition characters"]
+        "experiment": "none",
+        "measures": ["reasoning tokens"]
       }
     },
     {
-      "claim": "One project, “mobile-app”, uses the server",
+      "claim": "The update changed one section of the system prompt and one tool",
       "basis": "recorded",
-      "sql": "SELECT replace(r.project, 'C:/work/', '') AS \"Project\", count(DISTINCT r.conversation) AS \"Sessions since\", count(DISTINCT CASE WHEN t.name LIKE 'mcp__tickets__%' THEN r.conversation END) AS \"Used tickets\" FROM requests r LEFT JOIN tool_calls t ON t.request = r.id WHERE r.day >= '2026-11-12' GROUP BY r.project ORDER BY 2 DESC"
+      "changes": { "since": "2026-12-04", "until": "2026-12-04" }
+    },
+    {
+      "claim": "Reasoning is higher at each thinking level",
+      "basis": "recorded",
+      "sql": "SELECT effort AS \"Thinking level\", round(avg(CASE WHEN day < '2026-12-04' THEN reasoning_tokens END)) AS \"Average before\", round(avg(CASE WHEN day >= '2026-12-04' THEN reasoning_tokens END)) AS \"Average since\" FROM requests WHERE day BETWEEN '2026-11-19' AND '2026-12-18' AND model = 'claude-opus-5-5' GROUP BY effort ORDER BY 2"
     }
   ],
-  "notShown": ["Whether the answers got better or worse.", "Why the server was added to every project."]
+  "notShown": ["Whether the answers got better or worse.", "Whether the longer system prompt caused the difference in reasoning."]
 }

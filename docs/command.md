@@ -9,14 +9,14 @@ Run cc-insights changes --since 2026-11-10 --until 2026-11-20 --text
 This is the result with example data:
 
 ```text
-What was sent is recorded from 2026-10-20T07:48:46Z to 2026-12-18T12:27:04Z (9,527 requests).
+What was sent is recorded from 2026-10-20T07:43:44Z to 2026-12-18T19:11:05Z (11,973 requests).
 
 2026-11-12
-  09:33  mcp server       tickets  added  2,600 characters
-  09:33  tool             24 tools of tickets  added  (+58,772 characters)  [with 9.2.0]
+  09:08  mcp server       tickets  added  2,600 characters
+  09:08  tool             24 tools of tickets  added  (+58,772 characters)  [with 9.2.0]
 
 2026-11-18
-  10:37  instruction file C:/work/web-shop/CLAUDE.md  changed  9,400 → 12,690 characters (+3,290)
+  07:35  instruction file C:/work/web-shop/CLAUDE.md  changed  9,400 → 12,690 characters (+3,290)
 ```
 
 `[with 9.2.0]` is the version of Claude Code at that time.
@@ -87,23 +87,23 @@ The result lists what was added, changed and removed, with the changed lines. Th
 A period is one day, or a first day and a last day with two dots between them:
 
 ```text
-cc-insights compare 2026-11-13..2026-11-19 2026-11-20..2026-11-26 --text
+cc-insights compare 2026-11-19..2026-12-03 2026-12-04..2026-12-18 --text
 ```
 
 To compare the days before and after a date, use `--around`. `--days` sets the number of days on each side. The default is 7:
 
 ```text
-cc-insights compare --around 2026-11-20 --days 7 --text
+cc-insights compare --around 2026-12-04 --days 15 --text
 ```
 
 This is a part of the result with example data. `n` is the number of requests:
 
 ```text
-Per request            earlier mean  median    n  recent mean  median    n  change in mean     in median  n counts
----------------------  ------------  ------  ---  -----------  ------  ---  --------------  ------------  --------
-context tokens               90,505  82,768  897       89,667  83,415  765      -838 (-1%)    +647 (+1%)  requests
-output tokens                   703     514  897          701     491  765     -2.22 (-0%)   -23.0 (-4%)  requests
-response seconds               10.9    8.29  897         10.9    7.97  765     -0.00 (-0%)   -0.32 (-4%)  requests
+Per request            earlier mean  median      n  recent mean  median      n  change in mean     in median  n counts
+---------------------  ------------  ------  -----  -----------  ------  -----  --------------  ------------  --------
+context tokens               91,064  85,109  2,949       97,719  93,105  3,177    +6,656 (+7%)  +7,996 (+9%)  requests
+reasoning tokens                318     230  2,949          516     377  3,177     +197 (+62%)   +147 (+64%)  requests
+response seconds               12.0    10.0  2,949         14.6    12.5  3,177    +2.66 (+22%)  +2.47 (+25%)  requests
 ```
 
 | Filter | Includes |
@@ -155,11 +155,11 @@ cc-insights sql "SELECT name, count(*) AS calls, sum(outcome = 'reported_error')
 ```text
 name   calls  failed
 -----  -----  ------
-Read   4064   95
-Bash   3677   78
-Edit   3101   72
-Grep   1502   35
-Write  527    14
+Read   4898   124
+Bash   4521   95
+Edit   3744   74
+Grep   1953   40
+Write  619    18
 ```
 
 | Table | One row for each |

@@ -80,6 +80,6 @@ node probes/readme-history.mts <new folder>
 node probes/readme-pictures.mjs <new folder> docs/images <folder of a project that has Playwright>
 ```
 
-The first script writes example logs, and makes the Compare sessions page and a report from them. The second script takes the pictures, in light and dark.
+The first script writes example logs, and makes the Compare sessions page and a report from them. The second script takes the pictures. All pictures are light.
 
-The alternative texts contain figures from the pictures. If the figures change, change the alternative texts in the README and in `docs/page-and-reports.md`.
+The README and `docs/page-and-reports.md` contain figures from the pictures, in the text and in the alternative texts. `docs/command.md` shows output from the same example data. If the figures change, change them on these pages too.
